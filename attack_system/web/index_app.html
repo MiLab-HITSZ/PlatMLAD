@@ -1,0 +1,3058 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>多标签对抗鲁棒性测评平台</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+    <style>
+      :root {
+        --bg: #f7f9fc;
+        --card: #ffffff;
+        --text: #1f2937;
+        --muted: #6b7280;
+        --primary: #0f766e;
+        --primary-hover: #115e59;
+        --secondary: #475569;
+        --secondary-hover: #334155;
+        --border: #e5e7eb;
+        --tooltip-bg: #111827;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: radial-gradient(circle at top right, #ecfeff, var(--bg) 42%);
+        color: var(--text);
+      }
+      .page {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 22px 16px 40px;
+      }
+      .card {
+        background: rgba(255, 255, 255, 0.88);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 18px;
+        box-shadow: 0 16px 40px rgba(15, 118, 110, 0.08);
+      }
+      .config-header {
+        margin-bottom: 18px;
+      }
+      .config-title-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+      }
+      .config-header h1 {
+        margin: 0;
+        font-size: 30px;
+        letter-spacing: -0.02em;
+      }
+      .config-subtitle {
+        margin-top: 8px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .locale-switch {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .locale-switch select {
+        min-width: 112px;
+      }
+      .workspace-switch {
+        display: flex;
+        gap: 10px;
+        padding: 6px;
+        margin: 18px 0;
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.04);
+        overflow-x: auto;
+      }
+      .workspace-tab {
+        flex: 1;
+        min-width: 160px;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 15px;
+        font-weight: 700;
+        padding: 12px 16px;
+        cursor: pointer;
+        transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+      }
+      .workspace-tab.active {
+        background: #ffffff;
+        color: var(--text);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+      }
+      .workspace-tab:disabled {
+        cursor: not-allowed;
+        opacity: 0.62;
+      }
+      .workspace-lock-note {
+        margin: -6px 0 16px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .tabs {
+        display: flex;
+        gap: 8px;
+        padding: 6px;
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.04);
+        margin-bottom: 18px;
+        overflow-x: auto;
+      }
+      .tab-btn {
+        flex: 1;
+        min-width: 130px;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--muted);
+        font-size: 14px;
+        font-weight: 600;
+        padding: 10px 14px;
+        cursor: pointer;
+        transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+      }
+      .tab-btn.active {
+        background: #ffffff;
+        color: var(--text);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+      }
+      .section-title {
+        margin: 4px 0 14px;
+        font-size: 16px;
+      }
+      .section-divider {
+        margin: 22px 0;
+        border: 0;
+        border-top: 1px solid var(--border);
+      }
+      .algo-group {
+        margin-bottom: 18px;
+      }
+      .algo-group-title {
+        margin-bottom: 10px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .algo-grid {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+      }
+      .algo-card {
+        border: 2px solid transparent;
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.04);
+        padding: 16px 14px;
+        cursor: pointer;
+        transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+        text-align: center;
+        font-weight: 600;
+      }
+      .algo-card:hover {
+        background: rgba(15, 23, 42, 0.07);
+        transform: translateY(-1px);
+      }
+      .algo-card.active {
+        border-color: #0f766e;
+        background: rgba(15, 118, 110, 0.08);
+        color: #0f766e;
+      }
+      .algo-card-meta {
+        display: block;
+        margin-top: 6px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .attack-picker-panel {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+        padding: 16px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.035);
+      }
+      .selected-attack-title {
+        margin: 4px 0 10px;
+        font-size: 22px;
+      }
+      .attack-meta-line,
+      .active-filter-chips {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .filter-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 26px;
+        border: 1px solid rgba(15, 118, 110, 0.22);
+        border-radius: 999px;
+        background: rgba(15, 118, 110, 0.08);
+        color: #0f766e;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .chip-remove {
+        width: 18px;
+        height: 18px;
+        border-radius: 999px;
+        background: rgba(15, 118, 110, 0.16);
+        color: #0f766e;
+        padding: 0;
+        line-height: 18px;
+        font-size: 14px;
+      }
+      .chip-remove:hover {
+        background: rgba(15, 118, 110, 0.24);
+      }
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: rgba(15, 23, 42, 0.42);
+      }
+      .attack-modal {
+        display: flex;
+        flex-direction: column;
+        width: min(1040px, 100%);
+        height: min(760px, calc(100vh - 48px));
+        max-height: min(760px, calc(100vh - 48px));
+        overflow: hidden;
+        border: 1px solid rgba(255, 255, 255, 0.56);
+        border-radius: 20px;
+        background: rgba(255, 255, 255, 0.96);
+        box-shadow: 0 30px 80px rgba(15, 23, 42, 0.22);
+      }
+      .modal-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+        padding: 20px;
+        border-bottom: 1px solid var(--border);
+      }
+      .modal-head h2 {
+        margin-bottom: 6px;
+      }
+      .modal-close {
+        min-width: 38px;
+        padding: 0 12px;
+        background: #e5e7eb;
+        color: var(--text);
+      }
+      .modal-close:hover {
+        background: #d1d5db;
+      }
+      .modal-body {
+        display: grid;
+        grid-template-columns: 220px minmax(0, 1fr);
+        flex: 1;
+        min-height: 520px;
+        overflow: hidden;
+      }
+      .filter-sidebar {
+        border-right: 1px solid var(--border);
+        background: rgba(15, 23, 42, 0.035);
+        padding: 14px;
+        overflow: visible;
+      }
+      .filter-menu-item {
+        position: relative;
+        margin-bottom: 8px;
+      }
+      .filter-menu-item::after {
+        content: "";
+        position: absolute;
+        left: 100%;
+        top: 0;
+        width: 12px;
+        height: 100%;
+      }
+      .filter-menu-button {
+        width: 100%;
+        height: auto;
+        min-height: 42px;
+        justify-content: flex-start;
+        border-radius: 12px;
+        background: transparent;
+        color: var(--text);
+        text-align: left;
+      }
+      .filter-menu-button:hover,
+      .filter-menu-button.active {
+        background: rgba(15, 118, 110, 0.1);
+        color: #0f766e;
+      }
+      .filter-popover {
+        position: absolute;
+        left: calc(100% + 12px);
+        top: 0;
+        z-index: 4;
+        display: none;
+        min-width: 210px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: #ffffff;
+        padding: 12px;
+        box-shadow: 0 18px 42px rgba(15, 23, 42, 0.16);
+      }
+      .filter-menu-item:hover .filter-popover {
+        display: grid;
+        gap: 8px;
+      }
+      .filter-menu-item.dismissed:hover .filter-popover {
+        display: none;
+      }
+      .filter-option-button {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        width: 100%;
+        height: 36px;
+        border-radius: 10px;
+        background: rgba(15, 23, 42, 0.04);
+        color: var(--text);
+        padding: 0 12px;
+        font-size: 13px;
+        text-align: left;
+      }
+      .filter-option-button:hover,
+      .filter-option-button.active {
+        background: rgba(15, 118, 110, 0.1);
+        color: #0f766e;
+      }
+      .filter-option-check {
+        color: #0f766e;
+        font-weight: 700;
+      }
+      .modal-main {
+        min-width: 0;
+        min-height: 0;
+        padding: 18px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+      .filter-summary {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      .clear-filter-btn {
+        height: 30px;
+        background: transparent;
+        color: var(--muted);
+        padding: 0 8px;
+      }
+      .clear-filter-btn:hover {
+        background: rgba(15, 23, 42, 0.06);
+        color: var(--text);
+      }
+      .algorithm-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+        gap: 12px;
+        padding-bottom: 4px;
+      }
+      .algorithm-option {
+        height: auto;
+        min-height: 138px;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: #ffffff;
+        color: var(--text);
+        padding: 14px;
+        text-align: left;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.05);
+      }
+      .algorithm-option:hover,
+      .algorithm-option.active {
+        border-color: #0f766e;
+        background: rgba(15, 118, 110, 0.06);
+        color: var(--text);
+      }
+      .algorithm-name {
+        margin-bottom: 10px;
+        color: var(--text);
+        font-size: 17px;
+        font-weight: 700;
+      }
+      .algorithm-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .empty-state {
+        min-height: 220px;
+        border: 1px dashed var(--border);
+        border-radius: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--muted);
+        background: rgba(15, 23, 42, 0.03);
+      }
+      .checkbox-wrapper {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.65);
+      }
+      h1 {
+        margin: 0 0 12px;
+      }
+      h2 {
+        margin: 0 0 10px;
+        font-size: 18px;
+      }
+      .section {
+        margin-top: 16px;
+      }
+      .grid {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .field.wide {
+        grid-column: span 2;
+      }
+      .label-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      label {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .help {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #d1fae5;
+        color: #065f46;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: help;
+      }
+      .help:hover::after {
+        content: attr(data-tip);
+        position: absolute;
+        left: 22px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 260px;
+        background: var(--tooltip-bg);
+        color: #fff;
+        border-radius: 8px;
+        padding: 10px 12px;
+        line-height: 1.45;
+        font-size: 12px;
+        white-space: pre-wrap;
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+        z-index: 20;
+      }
+      input,
+      select {
+        height: 36px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        padding: 0 10px;
+        font-size: 14px;
+      }
+      .hidden-file-input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .file-picker {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .file-name {
+        color: var(--muted);
+        font-size: 12px;
+        word-break: break-all;
+      }
+      input:disabled {
+        background: #f3f4f6;
+        color: #9ca3af;
+        cursor: not-allowed;
+      }
+      .field-note,
+      .muted {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .actions {
+        margin-top: 14px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .task-control-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+      }
+      .task-control-header h2 {
+        margin-bottom: 6px;
+      }
+      .task-actions {
+        margin-top: 0;
+        justify-content: flex-end;
+      }
+      button {
+        height: 38px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--primary);
+        color: white;
+        padding: 0 16px;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--primary-hover);
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .button-secondary {
+        background: var(--secondary);
+      }
+      .button-secondary:hover {
+        background: var(--secondary-hover);
+      }
+      .status {
+        margin-top: 14px;
+        border: 1px dashed var(--border);
+        border-radius: 10px;
+        padding: 10px;
+        color: var(--muted);
+        white-space: pre-wrap;
+      }
+      .progress-panel {
+        margin-top: 12px;
+      }
+      .progress-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .progress-track {
+        margin-top: 8px;
+        width: 100%;
+        height: 10px;
+        border-radius: 999px;
+        background: #e5e7eb;
+        overflow: hidden;
+      }
+      .progress-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #0f766e, #14b8a6);
+        transition: width 0.2s ease;
+      }
+      .progress-meta {
+        margin-top: 8px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .chart {
+        width: 100%;
+        height: 340px;
+      }
+      .metric-summary {
+        display: grid;
+        gap: 16px;
+        grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+        align-items: stretch;
+      }
+      .metric-tile {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 18px 20px;
+        background: linear-gradient(135deg, #f0fdfa, #ffffff);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 8px;
+      }
+      .metric-label {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .metric-value {
+        color: var(--primary);
+        font-size: 34px;
+        font-weight: 700;
+        line-height: 1;
+      }
+      .metric-meta {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .metric-list {
+        display: grid;
+        gap: 8px;
+        margin-top: 6px;
+      }
+      .metric-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        align-items: center;
+        font-size: 13px;
+      }
+      .metric-name {
+        color: var(--muted);
+      }
+      .metric-number {
+        color: var(--text);
+        font-family: Consolas, "SFMono-Regular", Menlo, monospace;
+      }
+      .comparison-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        align-items: center;
+        margin-bottom: 12px;
+      }
+      .comparison-nav {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .comparison-counter {
+        color: var(--muted);
+        font-size: 13px;
+        min-width: 110px;
+        text-align: center;
+      }
+      .comparison-message {
+        min-height: 240px;
+        text-align: center;
+        white-space: pre-wrap;
+      }
+      .comparison-caption {
+        margin-top: 8px;
+        color: var(--muted);
+        font-size: 12px;
+        word-break: break-all;
+      }
+      .img-grid {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .img-card {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 10px;
+        background: #fafafa;
+      }
+      .img-card img {
+        width: 100%;
+        max-height: 320px;
+        object-fit: contain;
+        border-radius: 8px;
+        background: #111827;
+      }
+      .placeholder {
+        width: 100%;
+        height: 240px;
+        border-radius: 8px;
+        border: 1px dashed var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--muted);
+        background: #f3f4f6;
+      }
+      @media (max-width: 860px) {
+        .grid,
+        .img-grid,
+        .metric-summary {
+          grid-template-columns: 1fr;
+        }
+        .tabs {
+          gap: 6px;
+        }
+        .config-title-row {
+          flex-direction: column;
+        }
+        .attack-picker-panel,
+        .filter-summary {
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .modal-body {
+          grid-template-columns: 1fr;
+        }
+        .filter-sidebar {
+          border-right: 0;
+          border-bottom: 1px solid var(--border);
+        }
+        .filter-popover {
+          position: static;
+          display: grid;
+          margin-top: 8px;
+        }
+        .comparison-head {
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .task-control-header {
+          flex-direction: column;
+        }
+        .task-actions {
+          justify-content: flex-start;
+        }
+        .comparison-nav {
+          justify-content: space-between;
+        }
+        .field.wide {
+          grid-column: span 1;
+        }
+        .help:hover::after {
+          left: 0;
+          top: 24px;
+          transform: none;
+          width: 220px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="page">
+      <div class="card">
+        <div class="config-header">
+          <div class="config-title-row">
+            <div>
+              <h1>{{ t("appTitle") }}</h1>
+              <div class="config-subtitle">{{ t("appSubtitle") }}</div>
+            </div>
+            <div class="locale-switch">
+              <span>{{ t("language") }}</span>
+              <select v-model="locale">
+                <option value="zh">中文</option>
+                <option value="en">English</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="workspace-switch">
+          <button
+            :class="['workspace-tab', { active: currentWorkspace === 'attack' }]"
+            :disabled="running && currentWorkspace !== 'attack'"
+            type="button"
+            @click="switchWorkspace('attack')"
+          >
+            {{ t("workspaceAttack") }}
+          </button>
+          <button
+            :class="['workspace-tab', { active: currentWorkspace === 'defense' }]"
+            :disabled="running && currentWorkspace !== 'defense'"
+            type="button"
+            @click="switchWorkspace('defense')"
+          >
+            {{ t("workspaceDefense") }}
+          </button>
+        </div>
+        <div v-if="running" class="workspace-lock-note">{{ t("workspaceLockedHint") }}</div>
+
+        <div v-show="currentWorkspace === 'attack'">
+          <div class="tabs">
+            <button :class="['tab-btn', { active: currentTab === 'model' }]" @click="currentTab = 'model'">
+              {{ t("modelTab") }}
+            </button>
+            <button :class="['tab-btn', { active: currentTab === 'strategy' }]" @click="currentTab = 'strategy'">
+              {{ t("strategyTab") }}
+            </button>
+            <button :class="['tab-btn', { active: currentTab === 'execution' }]" @click="currentTab = 'execution'">
+              {{ t("executionTab") }}
+            </button>
+          </div>
+
+          <div v-show="currentTab === 'model'" class="grid">
+          <div class="field">
+            <div class="label-row">
+              <label>{{ t("model") }}</label>
+              <span class="help" :data-tip="t('modelHelp')">?</span>
+            </div>
+            <select v-model="form.model_name">
+              <option v-for="item in config.models" :key="item.value" :value="item.value">{{ item.label }}</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>{{ t("dataset") }}</label>
+              <span class="help" :data-tip="t('datasetHelp')">?</span>
+            </div>
+            <select v-model="form.dataset_name">
+              <option v-for="item in config.datasets" :key="item" :value="item">{{ item }}</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>{{ t("datasetSplit") }}</label>
+              <span class="help" :data-tip="t('datasetSplitHelp')">?</span>
+            </div>
+            <input v-model="form.dataset_split" :placeholder="t('datasetSplitPlaceholder')" />
+          </div>
+          <div class="field wide">
+            <div class="label-row">
+              <label>{{ t("checkpointUpload") }}</label>
+              <span class="help" :data-tip="t('checkpointHelp')">?</span>
+            </div>
+            <input
+              ref="checkpointInput"
+              class="hidden-file-input"
+              type="file"
+              accept=".pth,.pth.tar"
+              @change="handleCheckpointFileChange"
+            />
+            <div class="file-picker">
+              <button class="button-secondary" type="button" @click="$refs.checkpointInput.click()">
+                {{ t("chooseFile") }}
+              </button>
+              <span class="file-name">{{ uploadedCheckpointName || t("noFileChosen") }}</span>
+            </div>
+            <div class="muted">
+              {{ uploadedCheckpointName ? t("checkpointSelected", { name: uploadedCheckpointName }) : t("checkpointNotUploaded") }}
+            </div>
+          </div>
+        </div>
+
+        <div v-show="currentTab === 'strategy'">
+          <div class="attack-picker-panel">
+            <div>
+              <div class="field-note">{{ t("selectedAttack") }}</div>
+              <h3 class="selected-attack-title">{{ currentAttackConfig.label || form.attack_name }}</h3>
+              <div class="attack-meta-line">
+                <span class="filter-chip">{{ getAttackSettingLabel(currentAttackConfig.attack_setting) }}</span>
+                <span class="filter-chip">{{ getProblemTypeLabel(currentAttackConfig.problem_type) }}</span>
+                <span class="filter-chip">{{ getAttackCategoryLabel(currentAttackConfig.category) }}</span>
+              </div>
+            </div>
+            <button class="button-secondary" type="button" @click="openAttackModal">
+              {{ t("chooseAttackAlgorithm") }}
+            </button>
+          </div>
+
+          <hr class="section-divider" />
+
+          <h3 class="section-title">{{ t("exclusiveParams", { name: currentAttackConfig.label || form.attack_name }) }}</h3>
+          <div class="grid">
+            <div class="field">
+              <div class="label-row">
+                <label>{{ t("attackMode") }}</label>
+                <span class="help" :data-tip="t('attackModeHelp')">?</span>
+              </div>
+              <select v-model="form.target_mode">
+                <option v-for="option in targetModeOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+              <span v-if="targetedOnlyAttack" class="field-note">{{ t("targetedOnlyNote") }}</span>
+            </div>
+            <div class="field">
+              <div class="label-row">
+                <label>{{ t("norm") }}</label>
+                <span class="help" :data-tip="t('normHelp')">?</span>
+              </div>
+              <select v-model="form.norm">
+                <option v-for="norm in currentSupportedNorms" :key="norm" :value="norm">{{ norm }}</option>
+              </select>
+            </div>
+            <div class="field" v-for="field in currentAttackSchemaEntries" :key="field.name">
+              <div class="label-row">
+                <label>{{ formatSchemaLabel(field.name) }}</label>
+              </div>
+              <div v-if="field.info.type === 'bool'" class="checkbox-wrapper">
+                <input type="checkbox" v-model="form[field.name]" />
+                <span>{{ t("enabled") }}</span>
+              </div>
+              <input
+                v-else
+                type="number"
+                :step="schemaStep(field.info)"
+                :min="schemaMin(field.info)"
+                :max="schemaMax(field.name, field.info)"
+                :required="field.info?.required"
+                v-model.number="form[field.name]"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div v-show="currentTab === 'execution'" class="grid">
+          <div class="field">
+            <div class="label-row">
+              <label>device</label>
+              <span class="help" :data-tip="t('deviceHelp')">?</span>
+            </div>
+            <input v-model="form.device" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>batch_size</label>
+              <span class="help" :data-tip="t('batchSizeHelp')">?</span>
+            </div>
+            <input type="number" v-model.number="form.batch_size" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>sample_count</label>
+              <span class="help" :data-tip="t('sampleCountHelp')">?</span>
+            </div>
+            <input type="number" v-model.number="form.sample_count" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>seed</label>
+              <span class="help" :data-tip="t('seedHelp')">?</span>
+            </div>
+            <input type="number" v-model.number="form.seed" :placeholder="t('seedPlaceholder')" />
+          </div>
+        </div>
+        </div>
+
+        <div v-show="currentWorkspace === 'defense'" class="grid">
+          <div class="field">
+            <div class="label-row">
+              <label>{{ t("model") }}</label>
+              <span class="help" :data-tip="t('modelHelp')">?</span>
+            </div>
+            <select v-model="defenseForm.model_name">
+              <option v-for="item in config.models" :key="item.value" :value="item.value">{{ item.label }}</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>{{ t("dataset") }}</label>
+              <span class="help" :data-tip="t('datasetHelp')">?</span>
+            </div>
+            <select v-model="defenseForm.dataset_name">
+              <option v-for="item in config.datasets" :key="item" :value="item">{{ item }}</option>
+            </select>
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>{{ t("defenseMethod") }}</label>
+            </div>
+            <select v-model="defenseForm.defense_name">
+              <option v-for="item in config.defenses" :key="item.value" :value="item.value">{{ item.label }}</option>
+            </select>
+          </div>
+          <div class="field wide">
+            <div class="label-row">
+              <label>{{ t("checkpointUpload") }}</label>
+              <span class="help" :data-tip="t('checkpointHelp')">?</span>
+            </div>
+            <input
+              ref="defenseCheckpointInput"
+              class="hidden-file-input"
+              type="file"
+              accept=".pth,.pth.tar"
+              @change="handleCheckpointFileChange"
+            />
+            <div class="file-picker">
+              <button class="button-secondary" type="button" @click="$refs.defenseCheckpointInput.click()">
+                {{ t("chooseFile") }}
+              </button>
+              <span class="file-name">{{ uploadedCheckpointName || t("noFileChosen") }}</span>
+            </div>
+            <div class="muted">
+              {{ uploadedCheckpointName ? t("checkpointSelected", { name: uploadedCheckpointName }) : t("checkpointNotUploaded") }}
+            </div>
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>device</label>
+              <span class="help" :data-tip="t('deviceHelp')">?</span>
+            </div>
+            <input v-model="defenseForm.device" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>{{ t("epochs") }}</label>
+            </div>
+            <input type="number" v-model.number="defenseForm.epochs" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>batch_size</label>
+              <span class="help" :data-tip="t('batchSizeHelp')">?</span>
+            </div>
+            <input type="number" v-model.number="defenseForm.batch_size" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>lr</label>
+            </div>
+            <input type="number" step="0.001" v-model.number="defenseForm.lr" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>lrp</label>
+              <span class="help" :data-tip="t('lrpHelp')">?</span>
+            </div>
+            <input type="number" step="0.01" v-model.number="defenseForm.lrp" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>momentum</label>
+            </div>
+            <input type="number" step="0.1" v-model.number="defenseForm.momentum" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>weight_decay</label>
+            </div>
+            <input type="number" step="0.0001" v-model.number="defenseForm.weight_decay" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>{{ t("modelNum") }}</label>
+              <span class="help" :data-tip="t('modelNumHelp')">?</span>
+            </div>
+            <input type="number" v-model.number="defenseForm.model_num" />
+          </div>
+          <div class="field" v-if="defenseForm.defense_name === 'ml_ncen'">
+            <div class="label-row">
+              <label>para_norm</label>
+            </div>
+            <input type="number" step="0.01" v-model.number="defenseForm.para_norm" />
+          </div>
+          <div class="field" v-if="defenseForm.defense_name === 'ml_ncen'">
+            <div class="label-row">
+              <label>para_cos</label>
+            </div>
+            <input type="number" step="0.01" v-model.number="defenseForm.para_cos" />
+          </div>
+          <div class="field" v-if="defenseForm.defense_name === 'ml_gpmr'">
+            <div class="label-row">
+              <label>div_weight</label>
+            </div>
+            <input type="number" step="0.01" v-model.number="defenseForm.div_weight" />
+          </div>
+          <div class="field" v-if="defenseForm.defense_name === 'ml_gpmr'">
+            <div class="label-row">
+              <label>eq_weight</label>
+            </div>
+            <input type="number" step="0.1" v-model.number="defenseForm.eq_weight" />
+          </div>
+          <div class="field" v-if="defenseForm.defense_name === 'ml_gal'">
+            <div class="label-row">
+              <label>proj_weight</label>
+            </div>
+            <input type="number" step="0.01" v-model.number="defenseForm.proj_weight" />
+          </div>
+          <div class="field" v-if="defenseForm.defense_name === 'ml_adp'">
+            <div class="label-row">
+              <label>entropy_weight</label>
+            </div>
+            <input type="number" step="0.1" v-model.number="defenseForm.entropy_weight" />
+          </div>
+          <div class="field" v-if="defenseForm.defense_name === 'ml_adp'">
+            <div class="label-row">
+              <label>det_weight</label>
+            </div>
+            <input type="number" step="0.1" v-model.number="defenseForm.det_weight" />
+          </div>
+          <div class="field">
+            <div class="label-row">
+              <label>image_size</label>
+            </div>
+            <input type="number" v-model.number="defenseForm.image_size" />
+          </div>
+          <div class="field wide">
+            <div class="label-row">
+              <label>{{ t("savePath") }}</label>
+              <span class="help" :data-tip="t('savePathHelp')">?</span>
+            </div>
+            <input v-model="defenseForm.save_path" :placeholder="t('savePathPlaceholder')" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <div class="task-control-header">
+          <div>
+            <h2>{{ t("taskControl") }}</h2>
+            <div class="muted">{{ t("taskControlSubtitle") }}</div>
+          </div>
+          <div class="actions task-actions">
+            <button :disabled="running || uploadingCheckpoint || stoppingTask" @click="submitActiveWorkspaceTask">
+              {{ activeSubmitLabel }}
+            </button>
+            <button class="button-secondary" :disabled="!canStopTask" @click="stopTask">{{ t("stopTask") }}</button>
+            <span>{{ taskActionText }}</span>
+          </div>
+        </div>
+
+        <div class="status">
+{{ t("taskId") }}: {{ taskId || "-" }}
+{{ t("status") }}: {{ statusText }}
+
+{{ resultPreview }}
+        </div>
+
+        <div class="progress-panel">
+          <div class="progress-head">
+            <span>{{ progressText }}</span>
+            <span>{{ progressPercentText }}</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" :style="{ width: `${progress.progress_percent || 0}%` }"></div>
+          </div>
+          <div class="progress-meta">
+            {{ progressMetaText }}
+          </div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <h2>{{ t("realtimeCurve") }}</h2>
+        <div class="metric-summary">
+          <div class="metric-tile">
+            <div class="metric-label">{{ primaryMetricLabel }}</div>
+            <div class="metric-value">{{ primaryMetricValue }}</div>
+            <div class="metric-meta">{{ successRateHint }}</div>
+            <div class="metric-list">
+              <div v-for="item in summaryMetricRows" :key="item.key" class="metric-row">
+                <span class="metric-name">{{ item.label }}</span>
+                <span class="metric-number">{{ formatSummaryMetricValue(item.key, item.value) }}</span>
+              </div>
+            </div>
+          </div>
+          <div id="metricChart" class="chart"></div>
+        </div>
+        <div class="muted" style="margin-top: 10px;">
+          {{ currentCurveNote }}
+        </div>
+      </div>
+
+      <div v-if="currentWorkspace === 'attack'" class="card section">
+        <div class="comparison-head">
+          <h2>{{ t("imageComparison") }}</h2>
+          <div v-if="comparisonSlides.length > 0" class="comparison-nav">
+            <button class="button-secondary" :disabled="currentComparisonIndex <= 0" @click="showPreviousComparison">←</button>
+            <span class="comparison-counter">
+              {{ t("batchCounter", { current: currentBatchPreview?.batch_index || 0, total: comparisonSlides.length }) }}
+            </span>
+            <button
+              class="button-secondary"
+              :disabled="currentComparisonIndex >= comparisonSlides.length - 1"
+              @click="showNextComparison"
+            >
+              →
+            </button>
+          </div>
+        </div>
+        <!-- 有成功样本：左原图 + 右对抗样本 -->
+        <div v-if="currentBatchPreview && currentBatchPreview.has_success && currentBatchPreview.clean_image_base64" class="img-grid">
+          <div class="img-card">
+            <div>{{ t("cleanImage") }}</div>
+            <img :src="`data:image/png;base64,${currentBatchPreview.clean_image_base64}`" alt="clean" />
+          </div>
+          <div class="img-card">
+            <div>{{ t("advImage") }}</div>
+            <img :src="`data:image/png;base64,${currentBatchPreview.adv_image_base64}`" alt="adv" />
+          </div>
+        </div>
+        <!-- 无成功样本但有代表性原图：左原图 + 右"无成功对抗样本"提示 -->
+        <div v-else-if="currentBatchPreview && currentBatchPreview.clean_image_base64" class="img-grid">
+          <div class="img-card">
+            <div>{{ t("cleanImage") }}</div>
+            <img :src="`data:image/png;base64,${currentBatchPreview.clean_image_base64}`" alt="clean" />
+          </div>
+          <div class="img-card" style="display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:240px; background:#f3f4f6; color:#6b7280; padding:16px;">
+            <div style="font-size:14px; color:#374151; margin-bottom:8px;">{{ t("advImage") }}</div>
+            <div>{{ translatePreviewMessage(currentBatchPreview.message || t("noSuccessfulSample")) }}</div>
+          </div>
+        </div>
+        <!-- 兼容：没有 clean_image_base64 的旧批次数据 -->
+        <div v-else-if="currentBatchPreview" class="placeholder comparison-message">
+          {{ translatePreviewMessage(currentBatchPreview.message) }}
+        </div>
+        <div v-else class="placeholder comparison-message">{{ t("waitingBatchPreview") }}</div>
+        <div v-if="currentBatchPreview" class="comparison-caption">
+          {{
+            currentBatchPreview.path
+              ? t("filePath", { path: currentBatchPreview.path })
+              : t("batchSuccessCount", { count: currentBatchPreview.success_count ?? 0 })
+          }}
+        </div>
+      </div>
+
+      <div v-if="attackModalOpen" class="modal-backdrop" @click.self="closeAttackModal">
+        <div class="attack-modal">
+          <div class="modal-head">
+            <div>
+              <h2>{{ t("algorithmSelectorTitle") }}</h2>
+              <div class="muted">{{ t("algorithmSelectorSubtitle") }}</div>
+            </div>
+            <button class="modal-close" type="button" @click="closeAttackModal">×</button>
+          </div>
+          <div class="modal-body">
+            <aside class="filter-sidebar">
+              <button
+                :class="['filter-menu-button', { active: activeFilterChips.length === 0 }]"
+                type="button"
+                @click="clearAllAttackFilters"
+              >
+                {{ t("allAlgorithms") }}
+              </button>
+              <div
+                v-for="group in attackFilterGroups"
+                :key="group.key"
+                :class="['filter-menu-item', { dismissed: dismissedFilterGroup === group.key }]"
+                @mouseleave="clearDismissedFilterGroup(group.key)"
+              >
+                <button class="filter-menu-button" type="button">
+                  {{ group.label }}
+                </button>
+                <div class="filter-popover">
+                  <button
+                    v-for="option in group.options"
+                    :key="option.value"
+                    :class="['filter-option-button', { active: isAttackFilterSelected(group.key, option.value) }]"
+                    type="button"
+                    @click="toggleAttackFilter(group.key, option.value)"
+                  >
+                    <span>{{ option.label }}</span>
+                    <span v-if="isAttackFilterSelected(group.key, option.value)" class="filter-option-check">✓</span>
+                  </button>
+                </div>
+              </div>
+            </aside>
+            <main class="modal-main">
+              <div class="filter-summary">
+                <div>
+                  <div class="field-note">{{ t("activeFilters") }}</div>
+                  <div v-if="activeFilterChips.length > 0" class="active-filter-chips">
+                    <span v-for="chip in activeFilterChips" :key="`${chip.groupKey}-${chip.value}`" class="filter-chip">
+                      {{ chip.label }}
+                      <button class="chip-remove" type="button" @click="removeAttackFilter(chip.groupKey, chip.value)">×</button>
+                    </span>
+                  </div>
+                  <div v-else class="muted">{{ t("noActiveFilters") }}</div>
+                </div>
+                <div>
+                  <span class="muted">{{ t("algorithmResultCount", { count: filteredAttacks.length }) }}</span>
+                  <button v-if="activeFilterChips.length > 0" class="clear-filter-btn" type="button" @click="clearAllAttackFilters">
+                    {{ t("clearAll") }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="filteredAttacks.length > 0" class="algorithm-grid">
+                <button
+                  v-for="attack in filteredAttacks"
+                  :key="attack.value"
+                  :class="['algorithm-option', { active: form.attack_name === attack.value }]"
+                  type="button"
+                  @click="chooseAttackFromModal(attack.value)"
+                >
+                  <div class="algorithm-name">{{ attack.label }}</div>
+                  <div class="algorithm-meta">
+                    <span class="filter-chip">{{ getAttackSettingLabel(attack.attack_setting) }}</span>
+                    <span class="filter-chip">{{ getProblemTypeLabel(attack.problem_type) }}</span>
+                    <span class="filter-chip">{{ getAttackCategoryLabel(attack.category) }}</span>
+                  </div>
+                  <div class="muted" style="margin-top: 10px;">
+                    {{ t("supportedStrategies") }}：{{ formatTargetStrategies(attack.supported_target_strategies).join(" / ") }}
+                  </div>
+                </button>
+              </div>
+              <div v-else class="empty-state">
+                {{ t("noMatchedAlgorithms") }}
+              </div>
+            </main>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const { createApp } = Vue;
+
+      const I18N_MESSAGES = {
+        zh: {
+          appTitle: "多标签对抗鲁棒性测评平台",
+          appSubtitle: "采用结构化攻击元数据驱动参数渲染，按模型、方法、执行三层组织配置。",
+          workspaceAttack: "攻击测试",
+          workspaceDefense: "防御训练",
+          workspaceLockedHint: "当前任务运行中，暂不支持切换工作区或并发启动另一类任务。",
+          language: "语言",
+          modelTab: "模型与环境",
+          strategyTab: "攻击方法",
+          executionTab: "执行配置",
+          model: "模型",
+          modelHelp: "选择要攻击的模型，例如 ML-GCN 或 ML-LIW。",
+          dataset: "数据集",
+          datasetHelp: "选择当前模型对应的数据集，例如 voc2007、voc2012、nuswide、coco。",
+          datasetSplit: "数据集划分",
+          datasetSplitHelp: "指定从数据集哪个 split 取图，例如 train、val、test；留空则使用默认划分。",
+          datasetSplitPlaceholder: "留空则自动使用默认 split",
+          checkpointUpload: "checkpoint 文件上传",
+          checkpointHelp: "可选：上传 .pth 或 .pth.tar 作为初始化权重；防御训练不上传则从模型初始化开始，攻击任务不上传则使用内置 checkpoint。",
+          chooseFile: "选择文件",
+          noFileChosen: "未选择文件",
+          checkpointSelected: "已选择：{name}",
+          checkpointNotUploaded: "未上传，防御训练将从模型初始化开始",
+          selectedAttack: "当前攻击算法",
+          chooseAttackAlgorithm: "选择攻击算法",
+          algorithmSelectorTitle: "选择攻击算法",
+          algorithmSelectorSubtitle: "通过左侧层级目录叠加筛选算法，点击算法卡片即可选中。",
+          allAlgorithms: "所有算法",
+          filterByBox: "基于黑/白盒",
+          filterByProblem: "基于分类/排序问题",
+          filterByStrategy: "基于攻击策略",
+          activeFilters: "当前筛选条件",
+          noActiveFilters: "暂无筛选条件，正在展示所有算法。",
+          clearAll: "清空",
+          algorithmResultCount: "{count} 个算法",
+          noMatchedAlgorithms: "暂无符合当前筛选条件的攻击算法",
+          supportedStrategies: "支持策略",
+          exclusiveParams: "{name} 专属参数",
+          attackMode: "攻击模式",
+          attackModeHelp: "选择无目标攻击或目标攻击策略。当前已实现：隐藏全部标签、显示全部标签。",
+          norm: "范数约束",
+          normHelp: "选择攻击内部使用的距离约束。支持多种范数的攻击需要配合填写对应的早停阈值。",
+          untargeted: "无目标",
+          hideAll: "隐藏全部标签",
+          showAll: "显示全部标签",
+          singleHideRandom: "随机隐藏一个标签",
+          singleAddRandom: "随机增加一个标签",
+          targetedOnlyNote: "当前攻击仅支持 targeted 模式。",
+          randomTargetNotImplemented: "当前版本暂未实现随机目标攻击策略。",
+          randomTargetNotImplementedDetailed: "当前版本暂未实现随机目标攻击策略，请先使用“隐藏全部标签”或“显示全部标签”。",
+          targetedOnlyError: "当前攻击仅支持 targeted 模式。",
+          enabled: "启用",
+          deviceHelp: "指定运行设备，例如 cpu、cuda、cuda:1；防御训练可用 cuda:0,cuda:1 分配子模型。",
+          batchSizeHelp: "一次并行攻击多少张图片。当前系统按 batch 并行。",
+          sampleCountHelp: "本次任务默认攻击 200 张图片。你也可以改成更小或更大的数量。",
+          seedHelp: "随机种子。用于复现抽样图片以及攻击中的随机过程；留空则每次随机。",
+          seedPlaceholder: "留空则每次随机",
+          taskControl: "任务控制",
+          taskControlSubtitle: "确认参数后在这里启动、停止任务，并查看当前任务状态和进度。",
+          startAttack: "开始攻击",
+          stopTask: "停止任务",
+          uploadingCheckpoint: "正在上传模型文件...",
+          stoppingTask: "正在请求停止任务...",
+          runningTask: "任务运行中...",
+          waitingTask: "等待任务",
+          taskId: "task_id",
+          status: "status",
+          completedImages: "已完成图片",
+          completedEpochs: "已完成轮数",
+          parallelImageCount: "当前批次并行图片数",
+          realtimeCurve: "实时曲线",
+          attackSuccessRate: "攻击成功率",
+          bestMAP: "最佳 mAP",
+          averageQueries: "平均查询次数",
+          asr: "ASR",
+          curveNote: "说明：ASR 曲线按攻击迭代步展示，数值为截至当前已完成批次的该步平均攻击成功率；扰动指标显示任务完成后的全局平均值。",
+          defenseCurveNote: "说明：防御训练曲线按 batch 展示训练 loss；mAP 显示当前任务已达到的最佳验证 mAP。",
+          imageComparison: "图像对比（按批次）",
+          batchCounter: "第 {current} / {total} 批",
+          cleanImage: "原图",
+          advImage: "对抗样本",
+          noSuccessfulSample: "无攻击成功的样本",
+          waitingBatchPreview: "等待批次预览",
+          filePath: "文件：{path}",
+          batchSuccessCount: "该批次成功样本数：{count}",
+          waitStart: "等待任务开始",
+          progressText: "批次 {currentBatch}/{totalBatches}，当前批次第 {currentStep}/{totalSteps} 步",
+          queryProgressText: "批次 {currentBatch}/{totalBatches}，当前批次查询 {currentQuery}/{totalQueries}",
+          epochProgressText: "训练轮数 {currentEpoch}/{totalEpochs}",
+          defenseBatchProgressText: "训练轮数 {currentEpoch}/{totalEpochs}，batch {currentBatch}/{totalBatches}",
+          whiteBox: "白盒",
+          blackBox: "黑盒",
+          otherSetting: "其他",
+          classificationProblem: "分类问题",
+          rankingProblem: "排序问题",
+          optimizationAttack: "优化攻击",
+          gradientAttack: "梯度攻击",
+          linfNorm: "L∞ 范数",
+          l2Norm: "L2 范数",
+          l0Norm: "L0 范数",
+          l1Norm: "L1 范数",
+          defenseMethod: "防御方法",
+          startDefense: "开始训练",
+          epochs: "训练轮数",
+          modelNum: "集成模型数量",
+          modelNumHelp: "NCEn 集成训练的模型数量，默认 3。",
+          lrpHelp: "预训练层学习率系数，仅对 ML-GCN 生效。",
+          savePath: "模型保存路径",
+          savePathHelp: "训练完成后模型文件的保存目录，请填写绝对路径或相对路径。",
+          savePathPlaceholder: "例如 /home/user/ncen_models",
+          defenseTaskSummaryModel: "模型：{value}",
+          defenseTaskSummaryDataset: "数据集：{value}",
+          defenseTaskSummaryDefense: "防御方法：{value}",
+          defenseTaskSummaryBestMAP: "最佳 mAP：{value}",
+          defenseTaskSummaryEpochs: "训练轮数：{value}",
+          defenseTaskSummarySavedFiles: "保存文件：{value}",
+          statusIdle: "空闲",
+          statusQueued: "排队中",
+          statusRunning: "运行中",
+          statusCancelling: "停止中",
+          statusCancelled: "已取消",
+          statusSucceeded: "已成功",
+          statusFailed: "失败",
+          unknownStatus: "未知状态",
+          unknownErrorMessage: "发生了未知错误。",
+          errorUnknown: "失败原因：发生了未知错误。",
+          errorPrefix: "失败原因：{message}",
+          taskSummaryModel: "模型：{value}",
+          taskSummaryDataset: "数据集：{value}",
+          taskSummaryAttack: "攻击方法：{value}",
+          taskSummarySteps: "迭代次数：{value}",
+          taskSummaryTotalSamples: "样本总数：{value}",
+          taskSummarySuccessfulSamples: "攻击成功样本数：{value}",
+          taskSummaryAverageQueries: "平均查询次数：{value}",
+          taskSummaryTime: "攻击耗时：{value}",
+          seconds: "{value} 秒",
+          waitRealtime: "等待实时结果",
+          finalResult: "最终结果",
+          latest: "最新",
+          cumulativeSuccessHint: "累计成功率，已完成批次 {batches}",
+          checkpointUploadFailed: "模型文件上传失败",
+          createTaskFailed: "创建任务失败",
+          stopTaskFailed: "停止任务失败",
+          taskCancelled: "任务已取消。",
+          loss: "loss",
+          l2Distance: "L2 distance",
+          step: "step",
+          query: "查询",
+        },
+        en: {
+          appTitle: "Multi-Label Adversarial Robustness Evaluation Platform",
+          appSubtitle: "Structured attack metadata drives parameter rendering, organized by model, method, and execution.",
+          workspaceAttack: "Attack Testing",
+          workspaceDefense: "Defense Training",
+          workspaceLockedHint: "A task is running. Workspace switching and starting another task type are locked for now.",
+          language: "Language",
+          modelTab: "Model & Environment",
+          strategyTab: "Attack Method",
+          executionTab: "Execution",
+          model: "Model",
+          modelHelp: "Choose the model to attack, such as ML-GCN or ML-LIW.",
+          dataset: "Dataset",
+          datasetHelp: "Choose the dataset paired with the current model, such as voc2007, voc2012, nuswide, or coco.",
+          datasetSplit: "Dataset Split",
+          datasetSplitHelp: "Specify which split to sample from, such as train, val, or test. Leave empty to use the default split.",
+          datasetSplitPlaceholder: "Leave empty to use the default split",
+          checkpointUpload: "Checkpoint Upload",
+          checkpointHelp: "optional warm-start: upload a .pth or .pth.tar file as initialization weights. Defense training starts from model initialization when empty; attack tasks use the built-in checkpoint when empty.",
+          chooseFile: "Choose File",
+          noFileChosen: "No file chosen",
+          checkpointSelected: "Selected: {name}",
+          checkpointNotUploaded: "No upload. Defense training will start from model initialization.",
+          selectedAttack: "Selected Attack",
+          chooseAttackAlgorithm: "Choose Attack Algorithm",
+          algorithmSelectorTitle: "Choose Attack Algorithm",
+          algorithmSelectorSubtitle: "Use the left hierarchy to combine filters. Click an algorithm card to select it.",
+          allAlgorithms: "All Algorithms",
+          filterByBox: "By Black/White Box",
+          filterByProblem: "By Classification/Ranking",
+          filterByStrategy: "By Attack Strategy",
+          activeFilters: "Active Filters",
+          noActiveFilters: "No active filters. Showing all algorithms.",
+          clearAll: "Clear",
+          algorithmResultCount: "{count} algorithms",
+          noMatchedAlgorithms: "No algorithms match the current filters",
+          supportedStrategies: "Supported strategies",
+          exclusiveParams: "{name} Parameters",
+          attackMode: "Attack Mode",
+          attackModeHelp: "Choose untargeted attack or a targeted strategy. Implemented strategies: hide all labels and show all labels.",
+          norm: "Norm Constraint",
+          normHelp: "Choose the distance constraint used by the attack. Multi-norm attacks require a matching early-stop threshold.",
+          untargeted: "Untargeted",
+          hideAll: "Hide All Labels",
+          showAll: "Show All Labels",
+          singleHideRandom: "Hide One Random Label",
+          singleAddRandom: "Add One Random Label",
+          targetedOnlyNote: "The selected attack only supports targeted mode.",
+          randomTargetNotImplemented: "Random targeted strategies are not implemented yet.",
+          randomTargetNotImplementedDetailed: "Random targeted strategies are not implemented yet. Please use Hide All Labels or Show All Labels.",
+          targetedOnlyError: "The selected attack only supports targeted mode.",
+          enabled: "Enabled",
+          deviceHelp: "Choose the runtime device, such as cpu, cuda, or cuda:1. Defense training can use cuda:0,cuda:1 to split sub-models.",
+          batchSizeHelp: "Number of images attacked in parallel. The system runs attacks by batch.",
+          sampleCountHelp: "The default task attacks 200 images. You can use a smaller or larger number.",
+          seedHelp: "Random seed for reproducible sampling and stochastic attack steps. Leave empty for random behavior.",
+          seedPlaceholder: "Leave empty for random behavior",
+          taskControl: "Task Control",
+          taskControlSubtitle: "Start or stop the task here after confirming parameters, and monitor the current status and progress.",
+          startAttack: "Start Attack",
+          stopTask: "Stop Task",
+          uploadingCheckpoint: "Uploading checkpoint...",
+          stoppingTask: "Requesting task stop...",
+          runningTask: "Task running...",
+          waitingTask: "Waiting for task",
+          taskId: "task_id",
+          status: "status",
+          completedImages: "Completed images",
+          completedEpochs: "Completed epochs",
+          parallelImageCount: "Parallel images in current batch",
+          realtimeCurve: "Realtime Curve",
+          attackSuccessRate: "Attack Success Rate",
+          bestMAP: "Best mAP",
+          averageQueries: "Average Queries",
+          asr: "ASR",
+          curveNote: "Note: the ASR curve is shown by attack iteration step. Each value is the average attack success rate at that step across completed batches. Perturbation metrics show final global averages.",
+          defenseCurveNote: "Note: the defense curve shows training loss by batch. mAP shows the best validation mAP reached by the current task.",
+          imageComparison: "Image Comparison by Batch",
+          batchCounter: "Batch {current} / {total}",
+          cleanImage: "Clean Image",
+          advImage: "Adversarial Example",
+          noSuccessfulSample: "No successful adversarial sample",
+          waitingBatchPreview: "Waiting for batch preview",
+          filePath: "File: {path}",
+          batchSuccessCount: "Successful samples in this batch: {count}",
+          waitStart: "Waiting for task to start",
+          progressText: "Batch {currentBatch}/{totalBatches}, step {currentStep}/{totalSteps} in current batch",
+          queryProgressText: "Batch {currentBatch}/{totalBatches}, queries {currentQuery}/{totalQueries} in current batch",
+          epochProgressText: "Epoch {currentEpoch}/{totalEpochs}",
+          defenseBatchProgressText: "Epoch {currentEpoch}/{totalEpochs}, batch {currentBatch}/{totalBatches}",
+          whiteBox: "White-box",
+          blackBox: "Black-box",
+          otherSetting: "Other",
+          classificationProblem: "Classification",
+          rankingProblem: "Ranking",
+          optimizationAttack: "Optimization Attack",
+          gradientAttack: "Gradient Attack",
+          linfNorm: "L∞ Norm",
+          l2Norm: "L2 Norm",
+          l0Norm: "L0 Norm",
+          l1Norm: "L1 Norm",
+          defenseMethod: "Defense Method",
+          startDefense: "Start Training",
+          epochs: "Epochs",
+          modelNum: "Ensemble Model Count",
+          modelNumHelp: "Number of ensemble models for NCEn training, default 3.",
+          lrpHelp: "Learning rate multiplier for pretrained layers, only effective for ML-GCN.",
+          savePath: "Model Save Path",
+          savePathHelp: "Directory to save trained model files. Provide absolute or relative path.",
+          savePathPlaceholder: "e.g. /home/user/ncen_models",
+          defenseTaskSummaryModel: "Model: {value}",
+          defenseTaskSummaryDataset: "Dataset: {value}",
+          defenseTaskSummaryDefense: "Defense: {value}",
+          defenseTaskSummaryBestMAP: "Best mAP: {value}",
+          defenseTaskSummaryEpochs: "Epochs: {value}",
+          defenseTaskSummarySavedFiles: "Saved files: {value}",
+          statusIdle: "Idle",
+          statusQueued: "Queued",
+          statusRunning: "Running",
+          statusCancelling: "Stopping",
+          statusCancelled: "Cancelled",
+          statusSucceeded: "Succeeded",
+          statusFailed: "Failed",
+          unknownStatus: "Unknown status",
+          unknownErrorMessage: "unknown error.",
+          errorUnknown: "Failure reason: unknown error.",
+          errorPrefix: "Failure reason: {message}",
+          taskSummaryModel: "Model: {value}",
+          taskSummaryDataset: "Dataset: {value}",
+          taskSummaryAttack: "Attack: {value}",
+          taskSummarySteps: "Iterations: {value}",
+          taskSummaryTotalSamples: "Total samples: {value}",
+          taskSummarySuccessfulSamples: "Successful samples: {value}",
+          taskSummaryAverageQueries: "Average queries: {value}",
+          taskSummaryTime: "Elapsed time: {value}",
+          seconds: "{value} seconds",
+          waitRealtime: "Waiting for realtime result",
+          finalResult: "Final result",
+          latest: "Latest",
+          cumulativeSuccessHint: "Cumulative success rate, completed batches {batches}",
+          checkpointUploadFailed: "Checkpoint upload failed",
+          createTaskFailed: "Failed to create task",
+          stopTaskFailed: "Failed to stop task",
+          taskCancelled: "Task cancelled.",
+          loss: "loss",
+          l2Distance: "L2 distance",
+          step: "step",
+          query: "query",
+        },
+      };
+
+      createApp({
+        data() {
+          return {
+            locale: localStorage.getItem("attack_system_locale") || "zh",
+            messages: I18N_MESSAGES,
+            currentWorkspace: "attack",
+            currentTab: "model",
+            attackModalOpen: false,
+            attackFilters: {
+              attack_setting: [],
+              problem_type: [],
+              target_strategy: [],
+            },
+            dismissedFilterGroup: "",
+            config: {
+              attacks: [],
+              models: [],
+              datasets: [],
+            },
+            form: {
+              attack_name: "fgsm",
+              model_name: "mlgcn",
+              dataset_name: "voc2012",
+              target_mode: "untargeted",
+              norm: "L_inf",
+              epsilon: 0.1,
+              step_size: 0.01,
+              max_iters: 10,
+              momentum: 1.0,
+              random_start: false,
+              device: "cuda",
+              checkpoint_path: "",
+              input_size: [448, 448],
+              clip_bounds: [0.0, 1.0],
+              threshold: 0.5,
+              batch_size: 1,
+              sample_count: 200,
+              seed: null,
+              dataset_split: "",
+              save_intermediate: true,
+              // ML-CW specific
+              binary_search_steps: 10,
+              learning_rate: 0.01,
+              initial_const: 100000,
+              confidence: 0,
+              // ML-JSMA specific
+              theta: 1.0,
+              gamma: 10,
+              // Decision-based black-box attacks
+              max_queries: 3000,
+              init_attempts: 100,
+              tol: 0.01,
+              l2_threshold: null,
+              early_stop_threshold: null,
+              init_num_evals: 100,
+              max_num_evals: 1000,
+              search_gamma: 1.0,
+              sub_dim: 75,
+              grad_estimator_batch_size: 40,
+              sigma: 0.0002,
+              mu: 0.6,
+              p_init: 0.05,
+              max_changes: 3010,
+              simba_seed: 123,
+              zoo_finite_diff: 0.5,
+              zoo_query_batch_size: 8,
+              low_dim_size: 224,
+              surfree_bs_gamma: 0.01,
+              surfree_bs_max_iteration: 10,
+              surfree_theta_max: 30,
+              surfree_n_ortho: 100,
+              surfree_rho: 0.98,
+              surfree_t: 1,
+            },
+            checkpointFile: null,
+            uploadedCheckpointName: "",
+            uploadingCheckpoint: false,
+            stoppingTask: false,
+            taskId: "",
+            statusCode: "idle",
+            statusText: "",
+            resultPreview: "",
+            running: false,
+            pollTimer: null,
+            ws: null,
+            wsPingTimer: null,
+            metricChart: null,
+            steps: [],
+            curveValues: [],
+            currentQueryCurveBatch: null,
+            currentSuccessRate: null,
+            successRateHintKey: "waitRealtime",
+            successRateHintParams: {},
+            finalSuccessRateLocked: false,
+            progress: {
+              current_batch: 1,
+              total_batches: 1,
+              current_step: 0,
+              total_steps: 1,
+              batch_size: 1,
+              parallel_image_count: 1,
+              completed_images: 0,
+              target_image_count: 1,
+              progress_percent: 0,
+              mode: "dataset_batches",
+            },
+            perturbationSummary: {},
+            comparisonSlides: [],
+            currentComparisonIndex: 0,
+            previousNonCWForm: {
+              target_mode: "untargeted",
+              norm: "L_inf",
+              max_iters: 10,
+            },
+            defenseForm: {
+              defense_name: "ml_ncen",
+              model_name: "mlgcn",
+              dataset_name: "voc2012",
+              device: "cuda",
+              seed: null,
+              checkpoint_path: "",
+              epochs: 100,
+              batch_size: 16,
+              lr: 0.01,
+              lrp: 0.1,
+              momentum: 0.9,
+              weight_decay: 1e-4,
+              model_num: 3,
+              para_norm: 0.06,
+              para_cos: 0.06,
+              div_weight: 0.1,
+              eq_weight: 10.0,
+              proj_weight: 0.5,
+              entropy_weight: 2.0,
+              det_weight: 0.5,
+              epoch_step: [40],
+              save_path: "",
+              image_size: 448,
+              workers: 0,
+            },
+            taskType: "attack",
+          };
+        },
+        watch: {
+          locale(newLocale) {
+            if (!this.messages[newLocale]) {
+              this.locale = "zh";
+              return;
+            }
+            localStorage.setItem("attack_system_locale", newLocale);
+            document.documentElement.lang = newLocale === "zh" ? "zh-CN" : "en";
+            document.title = this.t("appTitle");
+            this.setStatus(this.rawStatus || "idle");
+            this.updateChartLabels();
+          },
+          'form.attack_name'(newVal, oldVal) {
+            const newAttack = this.normalizedAttacks.find((attack) => attack.value === newVal) || {};
+            const oldAttack = this.normalizedAttacks.find((attack) => attack.value === oldVal) || {};
+            const newStrategies = this.getAttackTargetStrategies(newAttack);
+            const oldStrategies = this.getAttackTargetStrategies(oldAttack);
+            const newTargetedOnly = !newStrategies.includes("untargeted");
+            const oldTargetedOnly = !oldStrategies.includes("untargeted");
+
+            if (newTargetedOnly) {
+              if (!oldTargetedOnly) {
+                this.previousNonCWForm = {
+                  target_mode: this.form.target_mode,
+                  norm: this.form.norm,
+                  max_iters: this.form.max_iters,
+                };
+              }
+            } else if (oldTargetedOnly) {
+              this.form.target_mode = this.previousNonCWForm.target_mode || 'untargeted';
+              this.form.norm = this.previousNonCWForm.norm || 'L_inf';
+              this.form.max_iters = this.previousNonCWForm.max_iters || 10;
+            }
+            this.applyAttackDefaults(newVal);
+            this.syncTargetModeForAttack(newAttack);
+            this.progress = this.createDefaultProgress();
+          },
+        },
+        computed: {
+          normalizedAttacks() {
+            return (this.config.attacks || []).map((item) => {
+              if (typeof item === "string") {
+                return {
+                  value: item,
+                  label: item.toUpperCase(),
+                  category: ["ml_cw", "ml_deepfool", "ml_jsma", "ml_rank1", "ml_rank2"].includes(item)
+                    ? "optimization"
+                    : "gradient",
+                  attack_setting: "white_box",
+                  problem_type: ["ml_rank1", "ml_rank2"].includes(item) ? "ranking" : "classification",
+                  supported_norms: item === "ml_jsma" ? ["L0"] : (item.startsWith("ml_") ? ["L2"] : ["L_inf"]),
+                  supported_attack_modes: item.startsWith("ml_") ? ["targeted"] : ["untargeted", "targeted"],
+                  supported_target_strategies: item.startsWith("ml_")
+                    ? ["hide_all", "show_all"]
+                    : ["untargeted", "hide_all", "show_all"],
+                  schema: {},
+                };
+              }
+              return {
+                ...item,
+                problem_type: item.problem_type || (["ml_rank1", "ml_rank2"].includes(item.value) ? "ranking" : "classification"),
+                supported_target_strategies: Array.isArray(item.supported_target_strategies)
+                  ? item.supported_target_strategies
+                  : this.deriveTargetStrategiesFromModes(item.supported_attack_modes),
+              };
+            });
+          },
+          isCW() {
+            return this.form.attack_name === 'ml_cw';
+          },
+          targetedOnlyAttack() {
+            return !this.currentAttackTargetStrategies.includes("untargeted");
+          },
+          attackFilterGroups() {
+            return [
+              {
+                key: "attack_setting",
+                label: this.t("filterByBox"),
+                options: [
+                  { value: "white_box", label: this.t("whiteBox") },
+                  { value: "black_box", label: this.t("blackBox") },
+                ],
+              },
+              {
+                key: "problem_type",
+                label: this.t("filterByProblem"),
+                options: [
+                  { value: "classification", label: this.t("classificationProblem") },
+                  { value: "ranking", label: this.t("rankingProblem") },
+                ],
+              },
+              {
+                key: "target_strategy",
+                label: this.t("filterByStrategy"),
+                options: [
+                  { value: "untargeted", label: this.t("untargeted") },
+                  { value: "hide_all", label: this.t("hideAll") },
+                  { value: "show_all", label: this.t("showAll") },
+                ],
+              },
+            ];
+          },
+          activeFilterChips() {
+            return Object.entries(this.attackFilters).flatMap(([groupKey, values]) => {
+              return values.map((value) => ({
+                groupKey,
+                value,
+                label: this.getFilterOptionLabel(groupKey, value),
+              }));
+            });
+          },
+          filteredAttacks() {
+            return this.normalizedAttacks.filter((attack) => {
+              return Object.entries(this.attackFilters).every(([groupKey, values]) => {
+                if (!values.length) {
+                  return true;
+                }
+                if (groupKey === "target_strategy") {
+                  const supported = Array.isArray(attack.supported_target_strategies)
+                    ? attack.supported_target_strategies
+                    : [];
+                  return values.some((value) => supported.includes(value));
+                }
+                return values.includes(attack[groupKey]);
+              });
+            });
+          },
+          currentAttackConfig() {
+            return this.normalizedAttacks.find((attack) => attack.value === this.form.attack_name) || {};
+          },
+          currentAttackTargetStrategies() {
+            return Array.isArray(this.currentAttackConfig.supported_target_strategies)
+              ? this.currentAttackConfig.supported_target_strategies
+              : this.deriveTargetStrategiesFromModes(this.currentAttackConfig.supported_attack_modes);
+          },
+          targetModeOptions() {
+            return this.currentAttackTargetStrategies.map((strategy) => ({
+              value: strategy,
+              label: this.getTargetStrategyLabel(strategy),
+            }));
+          },
+          currentAttackSchema() {
+            return this.currentAttackConfig.schema || {};
+          },
+          currentAttackSchemaEntries() {
+            return Object.entries(this.currentAttackSchema).map(([name, info]) => ({ name, info }));
+          },
+          currentSupportedNorms() {
+            return Array.isArray(this.currentAttackConfig.supported_norms)
+              ? this.currentAttackConfig.supported_norms
+              : [];
+          },
+          canStopTask() {
+            return !!this.taskId && ["queued", "running", "cancelling"].includes(this.rawStatus);
+          },
+          activeSubmitLabel() {
+            return this.currentWorkspace === "defense" ? this.t("startDefense") : this.t("startAttack");
+          },
+          isDefenseTask() {
+            return this.taskType === "defense" || this.progress.mode === "epochs";
+          },
+          rawStatus() {
+            return this.statusCode || this.reverseMapStatus(this.statusText);
+          },
+          progressText() {
+            if (!this.progress.total_batches || !this.progress.total_steps) {
+              return this.t("waitStart");
+            }
+            if (this.progress.mode === "defense_batches") {
+              return this.t("defenseBatchProgressText", {
+                currentEpoch: this.progress.current_epoch || this.progress.current_step || 0,
+                totalEpochs: this.progress.total_epochs || this.progress.total_steps || 0,
+                currentBatch: this.progress.current_batch || 0,
+                totalBatches: this.progress.total_batches || 0,
+              });
+            }
+            if (this.progress.mode === "epochs") {
+              return this.t("epochProgressText", {
+                currentEpoch: this.progress.current_step || this.progress.current_batch || 0,
+                totalEpochs: this.progress.total_steps || this.progress.total_batches || 0,
+              });
+            }
+            if (this.progress.mode === "queries") {
+              return this.t("queryProgressText", {
+                currentBatch: this.progress.current_batch,
+                totalBatches: this.progress.total_batches,
+                currentQuery: this.progress.current_query ?? this.progress.current_step,
+                totalQueries: this.progress.total_queries ?? this.progress.total_steps,
+              });
+            }
+            return this.t("progressText", {
+              currentBatch: this.progress.current_batch,
+              totalBatches: this.progress.total_batches,
+              currentStep: this.progress.current_step,
+              totalSteps: this.progress.total_steps,
+            });
+          },
+          progressPercentText() {
+            const value = Number(this.progress.progress_percent || 0);
+            return `${value.toFixed(0)}%`;
+          },
+          progressMetaText() {
+            if (this.progress.mode === "defense_batches") {
+              return `${this.t("completedEpochs")}：${this.progress.completed_images || 0} / ${this.progress.target_image_count || 0}，${this.t("parallelImageCount")}：${this.progress.parallel_image_count || this.progress.batch_size || this.defenseForm.batch_size || 1}`;
+            }
+            if (this.progress.mode === "epochs") {
+              return `${this.t("completedEpochs")}：${this.progress.completed_images || 0} / ${this.progress.target_image_count || 0}`;
+            }
+            return `${this.t("completedImages")}：${this.progress.completed_images || 0} / ${this.progress.target_image_count || 0}，${this.t("parallelImageCount")}：${this.progress.parallel_image_count || this.progress.batch_size || this.form.batch_size || 1}`;
+          },
+          taskActionText() {
+            if (this.uploadingCheckpoint) {
+              return this.t("uploadingCheckpoint");
+            }
+            if (this.stoppingTask) {
+              return this.t("stoppingTask");
+            }
+            if (this.running) {
+              return this.t("runningTask");
+            }
+            return this.t("waitingTask");
+          },
+          successRateHint() {
+            return this.t(this.successRateHintKey, this.successRateHintParams);
+          },
+          primaryMetricLabel() {
+            return this.isDefenseTask ? this.t("bestMAP") : this.t("attackSuccessRate");
+          },
+          primaryMetricValue() {
+            return this.isDefenseTask ? this.formatMAP(this.currentSuccessRate) : this.formatSuccessRate(this.currentSuccessRate);
+          },
+          currentCurveNote() {
+            return this.isDefenseTask ? this.t("defenseCurveNote") : this.t("curveNote");
+          },
+          currentBatchPreview() {
+            if (!this.comparisonSlides.length) {
+              return null;
+            }
+            const safeIndex = Math.min(
+              Math.max(this.currentComparisonIndex, 0),
+              this.comparisonSlides.length - 1
+            );
+            return this.comparisonSlides[safeIndex] || null;
+          },
+          perturbationRows() {
+            return [
+              { key: "linf_mean", label: this.t("linfNorm"), value: this.perturbationSummary.linf_mean },
+              { key: "l2_mean", label: this.t("l2Norm"), value: this.perturbationSummary.l2_mean },
+              { key: "l0_mean", label: this.t("l0Norm"), value: this.perturbationSummary.l0_mean },
+              { key: "l1_mean", label: this.t("l1Norm"), value: this.perturbationSummary.l1_mean },
+              { key: "rmsd_mean", label: "RMSD", value: this.perturbationSummary.rmsd_mean },
+            ];
+          },
+          summaryMetricRows() {
+            if (this.isDefenseTask) {
+              return [];
+            }
+            const rows = [];
+            if (
+              this.currentAttackConfig.progress_mode === "queries" ||
+              typeof this.perturbationSummary.queries_mean === "number"
+            ) {
+              rows.push({
+                key: "queries_mean",
+                label: this.t("averageQueries"),
+                value: this.perturbationSummary.queries_mean,
+              });
+            }
+            return rows.concat(this.perturbationRows);
+          },
+        },
+        mounted() {
+          document.documentElement.lang = this.locale === "zh" ? "zh-CN" : "en";
+          document.title = this.t("appTitle");
+          this.setStatus(this.statusCode);
+          this.initChart();
+          this.loadConfig();
+        },
+        beforeUnmount() {
+          this.closeSocket();
+          if (this.pollTimer) {
+            clearInterval(this.pollTimer);
+          }
+        },
+        methods: {
+          t(key, params = {}) {
+            const dictionary = this.messages[this.locale] || this.messages.zh;
+            const fallback = this.messages.zh || {};
+            const template = dictionary[key] || fallback[key] || key;
+            return String(template).replace(/\{(\w+)\}/g, (_, name) => {
+              return Object.prototype.hasOwnProperty.call(params, name) ? params[name] : `{${name}}`;
+            });
+          },
+          setStatus(status) {
+            this.statusCode = status || "idle";
+            this.statusText = this.mapStatus(this.statusCode);
+          },
+          setSuccessRateHint(key, params = {}) {
+            this.successRateHintKey = key;
+            this.successRateHintParams = params;
+          },
+          translatePreviewMessage(message) {
+            if (!message || message === this.messages.zh.noSuccessfulSample) {
+              return this.t("noSuccessfulSample");
+            }
+            return message;
+          },
+          switchWorkspace(workspace) {
+            if (!["attack", "defense"].includes(workspace)) {
+              return;
+            }
+            if (this.running && workspace !== this.currentWorkspace) {
+              return;
+            }
+            if (workspace === this.currentWorkspace) {
+              return;
+            }
+            this.currentWorkspace = workspace;
+            this.taskType = workspace;
+            if (workspace === "attack" && !["model", "strategy", "execution"].includes(this.currentTab)) {
+              this.currentTab = "model";
+            }
+            this.taskId = "";
+            this.resultPreview = "";
+            this.stoppingTask = false;
+            this.setStatus("idle");
+            this.closeSocket();
+            if (this.pollTimer) {
+              clearInterval(this.pollTimer);
+              this.pollTimer = null;
+            }
+            this.resetRealtimePanels();
+          },
+          submitActiveWorkspaceTask() {
+            return this.currentWorkspace === "defense" ? this.submitDefenseTask() : this.submitTask();
+          },
+          openAttackModal() {
+            this.attackModalOpen = true;
+          },
+          closeAttackModal() {
+            this.attackModalOpen = false;
+          },
+          chooseAttackFromModal(attackName) {
+            this.selectAttack(attackName);
+            this.closeAttackModal();
+          },
+          clearAllAttackFilters() {
+            this.attackFilters = {
+              attack_setting: [],
+              problem_type: [],
+              target_strategy: [],
+            };
+          },
+          clearDismissedFilterGroup(groupKey) {
+            if (this.dismissedFilterGroup === groupKey) {
+              this.dismissedFilterGroup = "";
+            }
+          },
+          isAttackFilterSelected(groupKey, value) {
+            return Array.isArray(this.attackFilters[groupKey]) && this.attackFilters[groupKey].includes(value);
+          },
+          toggleAttackFilter(groupKey, value) {
+            const current = Array.isArray(this.attackFilters[groupKey])
+              ? [...this.attackFilters[groupKey]]
+              : [];
+            const index = current.indexOf(value);
+            if (index >= 0) {
+              current.splice(index, 1);
+            } else {
+              current.push(value);
+            }
+            this.attackFilters = {
+              ...this.attackFilters,
+              [groupKey]: current,
+            };
+            this.dismissedFilterGroup = groupKey;
+          },
+          removeAttackFilter(groupKey, value) {
+            const current = Array.isArray(this.attackFilters[groupKey])
+              ? this.attackFilters[groupKey].filter((item) => item !== value)
+              : [];
+            this.attackFilters = {
+              ...this.attackFilters,
+              [groupKey]: current,
+            };
+          },
+          getFilterOptionLabel(groupKey, value) {
+            const group = this.attackFilterGroups.find((item) => item.key === groupKey);
+            const option = group?.options.find((item) => item.value === value);
+            return option?.label || value;
+          },
+          getAttackSettingLabel(setting) {
+            if (setting === "white_box") {
+              return this.t("whiteBox");
+            }
+            if (setting === "black_box") {
+              return this.t("blackBox");
+            }
+            return this.t("otherSetting");
+          },
+          getProblemTypeLabel(problemType) {
+            if (problemType === "ranking") {
+              return this.t("rankingProblem");
+            }
+            return this.t("classificationProblem");
+          },
+          getAttackCategoryLabel(category) {
+            if (category === "optimization") {
+              return this.t("optimizationAttack");
+            }
+            return this.t("gradientAttack");
+          },
+          getTargetStrategyLabel(strategy) {
+            const labels = {
+              untargeted: this.t("untargeted"),
+              hide_all: this.t("hideAll"),
+              show_all: this.t("showAll"),
+              single_hide_random: this.t("singleHideRandom"),
+              single_add_random: this.t("singleAddRandom"),
+            };
+            return labels[strategy] || strategy;
+          },
+          formatTargetStrategies(strategies) {
+            return (Array.isArray(strategies) ? strategies : []).map((strategy) => this.getTargetStrategyLabel(strategy));
+          },
+          deriveTargetStrategiesFromModes(modes) {
+            const supportedModes = Array.isArray(modes) ? modes : [];
+            const strategies = [];
+            if (supportedModes.includes("untargeted")) {
+              strategies.push("untargeted");
+            }
+            if (supportedModes.includes("targeted")) {
+              strategies.push("hide_all", "show_all");
+            }
+            return strategies;
+          },
+          getAttackTargetStrategies(attack) {
+            if (Array.isArray(attack.supported_target_strategies)) {
+              return attack.supported_target_strategies;
+            }
+            return this.deriveTargetStrategiesFromModes(attack.supported_attack_modes);
+          },
+          syncTargetModeForAttack(attack) {
+            const strategies = this.getAttackTargetStrategies(attack);
+            if (!strategies.length) {
+              return;
+            }
+            if (!strategies.includes(this.form.target_mode)) {
+              this.form.target_mode = strategies[0];
+            }
+          },
+          selectAttack(attackName) {
+            this.form.attack_name = attackName;
+          },
+          formatSchemaLabel(fieldName) {
+            const labels = {
+              epsilon: "epsilon",
+              step_size: "step_size",
+              max_iters: "max_iters",
+              gamma: "gamma",
+              theta: "theta",
+              momentum: "momentum",
+              binary_search_steps: "binary_search_steps",
+              learning_rate: "learning_rate",
+              initial_const: "initial_const",
+              confidence: "confidence",
+              max_queries: "max_queries",
+              init_attempts: "init_attempts",
+              tol: "tol",
+              l2_threshold: "l2_threshold",
+              early_stop_threshold: "early_stop_threshold",
+              init_num_evals: "init_num_evals",
+              max_num_evals: "max_num_evals",
+              search_gamma: "search_gamma",
+              sub_dim: "sub_dim",
+              grad_estimator_batch_size: "grad_estimator_batch_size",
+              sigma: "sigma",
+              mu: "mu",
+              p_init: "p_init",
+              max_changes: "max_changes",
+              simba_seed: "simba_seed",
+              zoo_finite_diff: "zoo_finite_diff",
+              zoo_query_batch_size: "zoo_query_batch_size",
+              low_dim_size: "low_dim_size",
+              surfree_bs_gamma: "surfree_bs_gamma",
+              surfree_bs_max_iteration: "surfree_bs_max_iteration",
+              surfree_theta_max: "surfree_theta_max",
+              surfree_n_ortho: "surfree_n_ortho",
+              surfree_rho: "surfree_rho",
+              surfree_t: "surfree_t",
+            };
+            return labels[fieldName] || fieldName;
+          },
+          schemaStep(fieldInfo) {
+            return fieldInfo?.type === "float" ? "0.001" : "1";
+          },
+          schemaMin(fieldInfo) {
+            return fieldInfo && Object.prototype.hasOwnProperty.call(fieldInfo, "min") ? fieldInfo.min : null;
+          },
+          schemaMax(fieldName, fieldInfo) {
+            if (fieldName === "early_stop_threshold" && this.form.norm === "L_inf") {
+              return 1;
+            }
+            return fieldInfo && Object.prototype.hasOwnProperty.call(fieldInfo, "max") ? fieldInfo.max : null;
+          },
+          applyAttackDefaults(attackName) {
+            const attack = this.normalizedAttacks.find((item) => item.value === attackName);
+            if (!attack) {
+              return;
+            }
+            for (const [key, info] of Object.entries(attack.schema || {})) {
+              if (info && Object.prototype.hasOwnProperty.call(info, "default")) {
+                this.form[key] = info.default;
+              }
+            }
+            if (Array.isArray(attack.supported_norms) && attack.supported_norms.length > 0) {
+              if (!attack.supported_norms.includes(this.form.norm)) {
+                this.form.norm = attack.supported_norms[0];
+              }
+            }
+          },
+          mapStatus(status) {
+            const statusMap = {
+              idle: this.t("statusIdle"),
+              queued: this.t("statusQueued"),
+              running: this.t("statusRunning"),
+              cancelling: this.t("statusCancelling"),
+              cancelled: this.t("statusCancelled"),
+              succeeded: this.t("statusSucceeded"),
+              failed: this.t("statusFailed"),
+            };
+            return statusMap[status] || status || this.t("unknownStatus");
+          },
+          reverseMapStatus(statusText) {
+            const statusKeys = {
+              idle: "statusIdle",
+              queued: "statusQueued",
+              running: "statusRunning",
+              cancelling: "statusCancelling",
+              cancelled: "statusCancelled",
+              succeeded: "statusSucceeded",
+              failed: "statusFailed",
+            };
+            const reverseMap = {};
+            for (const [statusCode, messageKey] of Object.entries(statusKeys)) {
+              for (const dictionary of Object.values(this.messages)) {
+                reverseMap[dictionary[messageKey]] = statusCode;
+              }
+            }
+            return reverseMap[statusText] || statusText || "idle";
+          },
+          createDefaultProgress() {
+            if (this.currentWorkspace === "defense" || this.taskType === "defense") {
+              const totalEpochs = Math.max(Number(this.defenseForm.epochs) || 1, 1);
+              return {
+                current_batch: 0,
+                total_batches: totalEpochs,
+                current_step: 0,
+                total_steps: totalEpochs,
+                batch_size: 1,
+                parallel_image_count: 1,
+                completed_images: 0,
+                target_image_count: totalEpochs,
+                progress_percent: 0,
+                mode: "epochs",
+              };
+            }
+            const usesQueryProgress = this.currentAttackConfig.progress_mode === "queries";
+            const usesBinarySearch = Object.prototype.hasOwnProperty.call(this.currentAttackSchema, "binary_search_steps");
+            const usesGamma = Object.prototype.hasOwnProperty.call(this.currentAttackSchema, "gamma");
+            const totalSteps = this.form.attack_name === "fgsm" ? 1
+              : (usesBinarySearch ? Math.max(Number(this.form.binary_search_steps) || 10, 1)
+                 : (usesGamma ? Math.max(Number(this.form.gamma) || 10, 1)
+                 : Math.max(Number(this.form.max_iters) || 1, 1)));
+            const batchSize = Math.max(Number(this.form.batch_size) || 1, 1);
+            const totalQueries = Math.max(Number(this.form.max_queries) || 3000, 1) * batchSize;
+            const targetImageCount = this.form.sample_count ? Math.max(Number(this.form.sample_count) || 1, 1) : 200;
+            const totalBatches = Math.max(Math.ceil(targetImageCount / batchSize), 1);
+            if (usesQueryProgress) {
+              return {
+                current_batch: 1,
+                total_batches: totalBatches,
+                current_step: 0,
+                total_steps: totalQueries,
+                current_query: 0,
+                total_queries: totalQueries,
+                batch_size: batchSize,
+                parallel_image_count: batchSize,
+                completed_images: 0,
+                target_image_count: targetImageCount,
+                progress_percent: 0,
+                mode: "queries",
+              };
+            }
+            return {
+              current_batch: 1,
+              total_batches: totalBatches,
+              current_step: 0,
+              total_steps: totalSteps,
+              batch_size: batchSize,
+              parallel_image_count: batchSize,
+              completed_images: 0,
+              target_image_count: targetImageCount,
+              progress_percent: 0,
+              mode: "dataset_batches",
+            };
+          },
+          applyProgress(progress) {
+            if (!progress || typeof progress !== "object") {
+              return;
+            }
+            const nextMode = progress.mode || this.progress.mode;
+            const nextBatch = Number(progress.current_batch ?? this.progress.current_batch);
+            const shouldResetQueryCurve =
+              nextMode === "queries" && Number.isFinite(nextBatch) && nextBatch !== this.currentQueryCurveBatch;
+            this.progress = {
+              ...this.progress,
+              ...progress,
+            };
+            if (shouldResetQueryCurve) {
+              this.steps = [];
+              this.curveValues = [];
+              this.currentQueryCurveBatch = nextBatch;
+              this.updateChart();
+            }
+          },
+          upsertCurvePoint(step, value) {
+            if (value === null || value === undefined || value === "") {
+              return;
+            }
+            const numericValue = Number(value);
+            if (!Number.isFinite(numericValue)) {
+              return;
+            }
+            const numericStep = Number(step);
+            const stepValue = Number.isFinite(numericStep) ? numericStep : String(step);
+            const existingIndex = this.steps.findIndex((item) => String(item) === String(stepValue));
+            if (existingIndex >= 0) {
+              this.curveValues.splice(existingIndex, 1, numericValue);
+              return;
+            }
+            this.steps.push(stepValue);
+            this.curveValues.push(numericValue);
+          },
+          isTerminalStatus(status) {
+            return ["succeeded", "failed", "cancelled"].includes(status);
+          },
+          shouldFreezeRealtimeUpdates() {
+            return this.stoppingTask || this.rawStatus === "cancelling" || this.isTerminalStatus(this.rawStatus);
+          },
+          niceAxisMax(value) {
+            const numericValue = Number(value);
+            if (!Number.isFinite(numericValue) || numericValue <= 0) {
+              return 1;
+            }
+            const exponent = Math.floor(Math.log10(numericValue));
+            const magnitude = Math.pow(10, exponent);
+            const normalized = numericValue / magnitude;
+            const niceNormalized = normalized <= 1 ? 1
+              : normalized <= 2 ? 2
+              : normalized <= 3 ? 3
+              : normalized <= 5 ? 5
+              : normalized <= 8 ? 8
+              : 10;
+            return niceNormalized * magnitude;
+          },
+          buildValueAxisBounds(values, { zeroMin = false } = {}) {
+            const finiteValues = values.map(Number).filter((value) => Number.isFinite(value));
+            if (!finiteValues.length) {
+              return zeroMin ? { min: 0, max: 1 } : {};
+            }
+            const maxValue = Math.max(...finiteValues);
+            const minValue = zeroMin ? 0 : Math.min(...finiteValues);
+            const span = Math.max(maxValue - minValue, Math.abs(maxValue) * 0.1, 1e-6);
+            const paddedMax = maxValue + span * 0.12;
+            const bounds = {
+              max: this.niceAxisMax(paddedMax),
+              axisLabel: {
+                hideOverlap: true,
+                margin: 10,
+                formatter: (value) => this.formatAxisTick(value),
+              },
+            };
+            if (zeroMin) {
+              bounds.min = 0;
+            } else {
+              bounds.min = minValue - span * 0.12;
+              bounds.scale = true;
+            }
+            return bounds;
+          },
+          formatErrorPayload(payload) {
+            if (!payload) {
+              return this.t("errorUnknown");
+            }
+            if (typeof payload === "string") {
+              return this.t("errorPrefix", { message: payload });
+            }
+            return this.t("errorPrefix", { message: payload.message || this.t("unknownErrorMessage") });
+          },
+          formatTaskSummary(task) {
+            const request = task?.request || {};
+            const result = task?.result || {};
+            const elapsed = typeof result.time_cost === "number"
+              ? this.t("seconds", { value: result.time_cost.toFixed(2) })
+              : "--";
+            if (request.defense_name) {
+              const savedFiles = Array.isArray(result.saved_files) ? result.saved_files.join("\n") : "--";
+              const lines = [
+                this.t("defenseTaskSummaryModel", { value: request.model_name || "--" }),
+                this.t("defenseTaskSummaryDataset", { value: request.dataset_name || "--" }),
+                this.t("defenseTaskSummaryDefense", { value: request.defense_name || "--" }),
+                this.t("defenseTaskSummaryEpochs", { value: request.epochs ?? "--" }),
+                this.t("defenseTaskSummaryBestMAP", { value: typeof result.best_mAP === "number" ? result.best_mAP.toFixed(3) : "--" }),
+                this.t("defenseTaskSummarySavedFiles", { value: savedFiles }),
+              ];
+              return lines.join("\n");
+            }
+            const queriesMean = result.metrics && typeof result.metrics.queries_mean === "number"
+              ? result.metrics.queries_mean
+              : null;
+            const lines = [
+              this.t("taskSummaryModel", { value: request.model_name || "--" }),
+              this.t("taskSummaryDataset", { value: request.dataset_name || "--" }),
+              this.t("taskSummaryAttack", { value: request.attack_name || "--" }),
+              this.t("taskSummarySteps", { value: result.num_steps ?? request.max_iters ?? "--" }),
+              this.t("taskSummaryTotalSamples", { value: result.processed_image_count ?? "--" }),
+              this.t("taskSummarySuccessfulSamples", { value: result.successful_image_count ?? "--" }),
+            ];
+            if (typeof queriesMean === "number") {
+              lines.push(this.t("taskSummaryAverageQueries", { value: queriesMean.toFixed(2) }));
+            }
+            lines.push(this.t("taskSummaryTime", { value: elapsed }));
+            return lines.join("\n");
+          },
+          formatSuccessRate(value) {
+            if (typeof value !== "number" || Number.isNaN(value)) {
+              return "--";
+            }
+            return `${(value * 100).toFixed(2)}%`;
+          },
+          formatMAP(value) {
+            if (typeof value !== "number" || Number.isNaN(value)) {
+              return "--";
+            }
+            return `${value.toFixed(3)}`;
+          },
+          formatAxisTick(value) {
+            const numericValue = Number(value);
+            if (!Number.isFinite(numericValue)) {
+              return "";
+            }
+            const absValue = Math.abs(numericValue);
+            if (absValue === 0) {
+              return "0";
+            }
+            if (absValue >= 1000 || absValue < 0.001) {
+              return numericValue.toExponential(2);
+            }
+            if (absValue < 0.1) {
+              return numericValue.toFixed(3).replace(/\.?0+$/, "");
+            }
+            if (absValue < 10) {
+              return numericValue.toFixed(2).replace(/\.?0+$/, "");
+            }
+            return numericValue.toFixed(1).replace(/\.?0+$/, "");
+          },
+          formatPerturbationValue(key, value) {
+            if (typeof value !== "number" || Number.isNaN(value)) {
+              return "--";
+            }
+            if (key === "l0_mean") {
+              return value.toFixed(2);
+            }
+            return value.toFixed(6);
+          },
+          formatSummaryMetricValue(key, value) {
+            if (key === "queries_mean") {
+              return typeof value === "number" && !Number.isNaN(value) ? value.toFixed(2) : "--";
+            }
+            return this.formatPerturbationValue(key, value);
+          },
+          updatePerturbationSummary(summary) {
+            if (!summary || typeof summary !== "object") {
+              return;
+            }
+            this.perturbationSummary = {
+              ...this.perturbationSummary,
+              ...summary,
+            };
+          },
+          upsertComparisonPreview(preview) {
+            if (!preview || typeof preview !== "object") {
+              return;
+            }
+            const batchIndex = Number(preview.batch_index);
+            if (!Number.isFinite(batchIndex)) {
+              return;
+            }
+            const existingIndex = this.comparisonSlides.findIndex(
+              (item) => Number(item.batch_index) === batchIndex
+            );
+            if (existingIndex >= 0) {
+              this.comparisonSlides.splice(existingIndex, 1, preview);
+              if (this.currentComparisonIndex === existingIndex) {
+                this.currentComparisonIndex = existingIndex;
+              }
+              return;
+            }
+            this.comparisonSlides.push(preview);
+            this.comparisonSlides.sort((left, right) => Number(left.batch_index) - Number(right.batch_index));
+            this.currentComparisonIndex = this.comparisonSlides.findIndex(
+              (item) => Number(item.batch_index) === batchIndex
+            );
+          },
+          syncComparisonSlides(previews) {
+            if (!Array.isArray(previews)) {
+              return;
+            }
+            this.comparisonSlides = previews
+              .filter((item) => item && typeof item === "object")
+              .slice()
+              .sort((left, right) => Number(left.batch_index) - Number(right.batch_index));
+            if (!this.comparisonSlides.length) {
+              this.currentComparisonIndex = 0;
+              return;
+            }
+            this.currentComparisonIndex = Math.min(
+              this.currentComparisonIndex,
+              this.comparisonSlides.length - 1
+            );
+          },
+          showPreviousComparison() {
+            if (this.currentComparisonIndex > 0) {
+              this.currentComparisonIndex -= 1;
+            }
+          },
+          showNextComparison() {
+            if (this.currentComparisonIndex < this.comparisonSlides.length - 1) {
+              this.currentComparisonIndex += 1;
+            }
+          },
+          initChart() {
+            this.metricChart = echarts.init(document.getElementById("metricChart"));
+            this.metricChart.setOption({
+              tooltip: { trigger: "axis" },
+              legend: { data: [this.t("asr")] },
+              xAxis: { type: "category", name: this.t("step"), data: [] },
+              yAxis: { type: "value", name: this.t("asr"), axisLabel: { hideOverlap: true, margin: 10 } },
+              series: [{ name: this.t("asr"), type: "line", smooth: true, showSymbol: false, data: [] }],
+              animation: false,
+            });
+            window.addEventListener("resize", () => this.metricChart && this.metricChart.resize());
+          },
+          updateChartLabels() {
+            if (!this.metricChart) {
+              return;
+            }
+            const queryMode = this.progress.mode === "queries";
+            let yAxisLabel;
+            if (this.isDefenseTask) {
+              yAxisLabel = this.t("loss");
+            } else if (queryMode) {
+              yAxisLabel = this.t("l2Distance");
+            } else {
+              yAxisLabel = this.t("asr");
+            }
+            this.metricChart.setOption({
+              legend: { data: [yAxisLabel] },
+              xAxis: { name: queryMode ? this.t("query") : this.t("step") },
+              yAxis: { name: yAxisLabel },
+              series: [{ name: yAxisLabel }],
+            });
+          },
+          updateChart() {
+            if (!this.metricChart) {
+              return;
+            }
+            if (this.progress.mode === "queries") {
+              const points = this.steps
+                .map((step, index) => [Number(step), Number(this.curveValues[index])])
+                .filter(([step, value]) => Number.isFinite(step) && Number.isFinite(value))
+                .sort((left, right) => left[0] - right[0]);
+              const yBounds = this.buildValueAxisBounds(points.map(([, value]) => value), { zeroMin: true });
+              this.metricChart.setOption({
+                xAxis: { type: "value", name: this.t("query"), min: 0 },
+                yAxis: { name: this.t("l2Distance"), ...yBounds },
+                series: [{ name: this.t("l2Distance"), type: "line", smooth: true, showSymbol: false, data: points }],
+              });
+              return;
+            }
+            const yAxisLabel = this.isDefenseTask ? this.t("loss") : this.t("asr");
+            const yBounds = this.buildValueAxisBounds(this.curveValues);
+            this.metricChart.setOption({
+              xAxis: { type: "category", name: this.t("step"), data: this.steps.map((step) => String(step)) },
+              yAxis: { name: yAxisLabel, ...yBounds },
+              series: [{ name: yAxisLabel, type: "line", smooth: true, showSymbol: false, data: this.curveValues }],
+            });
+          },
+          resetRealtimePanels() {
+            this.steps = [];
+            this.curveValues = [];
+            this.currentSuccessRate = null;
+            this.setSuccessRateHint("waitRealtime");
+            this.finalSuccessRateLocked = false;
+            this.progress = this.createDefaultProgress();
+            this.currentQueryCurveBatch = this.progress.mode === "queries" ? Number(this.progress.current_batch || 1) : null;
+            this.perturbationSummary = {};
+            this.comparisonSlides = [];
+            this.currentComparisonIndex = 0;
+            this.updateChart();
+          },
+          async loadConfig() {
+            const response = await fetch("/api/config");
+            this.config = await response.json();
+            if (this.normalizedAttacks.length > 0) {
+              const preferredAttack = this.normalizedAttacks.find(
+                (attack) => attack.value === this.form.attack_name
+              ) || this.normalizedAttacks[0];
+              this.form.attack_name = preferredAttack.value;
+              this.applyAttackDefaults(preferredAttack.value);
+            }
+            if (this.config.datasets.length > 0) {
+              this.form.dataset_name = this.config.datasets.includes("voc2012")
+                ? "voc2012"
+                : this.config.datasets[0];
+            }
+            if (this.config.models.length > 0 && !this.form.model_name) {
+              this.form.model_name = this.config.models[0].value;
+            }
+            if (this.config.defenses && this.config.defenses.length > 0) {
+              const preferredDefense = this.config.defenses.find(
+                (d) => d.value === this.defenseForm.defense_name
+              ) || this.config.defenses[0];
+              this.defenseForm.defense_name = preferredDefense.value;
+            }
+            this.progress = this.createDefaultProgress();
+          },
+          handleCheckpointFileChange(event) {
+            const file = event.target.files && event.target.files[0] ? event.target.files[0] : null;
+            this.checkpointFile = file;
+            this.uploadedCheckpointName = file ? file.name : "";
+            this.form.checkpoint_path = "";
+            this.defenseForm.checkpoint_path = "";
+          },
+          async uploadCheckpointIfNeeded() {
+            if (!this.checkpointFile) {
+              return null;
+            }
+            this.uploadingCheckpoint = true;
+            const formData = new FormData();
+            formData.append("file", this.checkpointFile);
+            const response = await fetch("/api/upload-checkpoint", {
+              method: "POST",
+              body: formData,
+            });
+            const payload = await response.json();
+            this.uploadingCheckpoint = false;
+            if (!response.ok) {
+              throw new Error(payload.detail || this.t("checkpointUploadFailed"));
+            }
+            this.form.checkpoint_path = payload.checkpoint_path;
+            this.defenseForm.checkpoint_path = payload.checkpoint_path;
+            this.uploadedCheckpointName = payload.file_name;
+            return payload.checkpoint_path;
+          },
+          async submitTask() {
+            this.running = true;
+            this.stoppingTask = false;
+            this.currentWorkspace = "attack";
+            this.taskType = "attack";
+            this.setStatus("queued");
+            this.resultPreview = "";
+            this.taskId = "";
+            this.resetRealtimePanels();
+            try {
+              if (["single_hide_random", "single_add_random"].includes(this.form.target_mode)) {
+                throw new Error(this.t("randomTargetNotImplementedDetailed"));
+              }
+              if (this.targetedOnlyAttack && this.form.target_mode === "untargeted") {
+                throw new Error(this.t("targetedOnlyError"));
+              }
+              await this.uploadCheckpointIfNeeded();
+              const payload = { ...this.form };
+              payload.attack_mode = payload.target_mode === "untargeted" ? "untargeted" : "targeted";
+              payload.target_strategy = payload.target_mode === "untargeted" ? null : payload.target_mode;
+              delete payload.target_mode;
+              payload.norm = payload.norm || (this.currentSupportedNorms[0] || "L_inf");
+              payload.checkpoint_path = payload.checkpoint_path || null;
+              payload.dataset_split = payload.dataset_split || null;
+              payload.sample_count = payload.sample_count || 200;
+              payload.seed = Number.isFinite(payload.seed) ? payload.seed : null;
+              for (const field of this.currentAttackSchemaEntries) {
+                payload[field.name] = this.form[field.name];
+                if (field.info?.nullable && payload[field.name] === "") {
+                  payload[field.name] = null;
+                }
+              }
+              payload.epsilon = payload.epsilon || 0.1;
+              payload.step_size = payload.step_size || 0.01;
+              payload.max_iters = payload.max_iters || 1;
+              payload.momentum = payload.momentum ?? 1.0;
+              payload.random_start = payload.attack_name === "pgd";
+              const response = await fetch("/api/attack", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+              });
+              const data = await response.json();
+              if (!response.ok) {
+                throw new Error(data.detail || this.t("createTaskFailed"));
+              }
+              this.taskId = data.task_id;
+              this.applyProgress(data.progress);
+              this.openSocket();
+              this.pollTask();
+            } catch (error) {
+              this.running = false;
+              this.stoppingTask = false;
+              this.setStatus("failed");
+              this.resultPreview = error instanceof Error ? error.message : String(error);
+              this.uploadingCheckpoint = false;
+            }
+          },
+          async submitDefenseTask() {
+            this.running = true;
+            this.stoppingTask = false;
+            this.currentWorkspace = "defense";
+            this.taskType = "defense";
+            this.setStatus("queued");
+            this.resultPreview = "";
+            this.taskId = "";
+            this.resetRealtimePanels();
+            try {
+              await this.uploadCheckpointIfNeeded();
+              const payload = { ...this.defenseForm };
+              payload.seed = Number.isFinite(payload.seed) ? payload.seed : null;
+              payload.checkpoint_path = payload.checkpoint_path || null;
+              payload.epoch_step = Array.isArray(payload.epoch_step) ? payload.epoch_step : [40];
+              if (!payload.save_path || !String(payload.save_path).trim()) {
+                throw new Error(this.t("savePath") + " " + this.t("savePathPlaceholder"));
+              }
+              const response = await fetch("/api/defense", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+              });
+              const data = await response.json();
+              if (!response.ok) {
+                throw new Error(data.detail || this.t("createTaskFailed"));
+              }
+              this.taskId = data.task_id;
+              this.applyProgress(data.progress);
+              this.openSocket();
+              this.pollTask();
+            } catch (error) {
+              this.running = false;
+              this.stoppingTask = false;
+              this.setStatus("failed");
+              this.resultPreview = error instanceof Error ? error.message : String(error);
+              this.uploadingCheckpoint = false;
+            }
+          },
+          async stopTask() {
+            if (!this.canStopTask) {
+              return;
+            }
+            this.stoppingTask = true;
+            try {
+              const response = await fetch(`/api/tasks/${this.taskId}/cancel`, {
+                method: "POST",
+              });
+              const data = await response.json();
+              if (!response.ok) {
+                throw new Error(data.detail || this.t("stopTaskFailed"));
+              }
+              this.setStatus(data.status);
+              this.applyProgress(data.progress);
+              if (data.status === "cancelled") {
+                this.running = false;
+                this.stoppingTask = false;
+                this.resultPreview = this.t("taskCancelled");
+                if (this.pollTimer) {
+                  clearInterval(this.pollTimer);
+                }
+              }
+            } catch (error) {
+              this.stoppingTask = false;
+              this.resultPreview = error instanceof Error ? error.message : String(error);
+            }
+          },
+          openSocket() {
+            this.closeSocket();
+            if (!this.taskId) {
+              return;
+            }
+            const protocol = location.protocol === "https:" ? "wss" : "ws";
+            const wsUrl = `${protocol}://${location.host}/api/ws/tasks/${this.taskId}`;
+            this.ws = new WebSocket(wsUrl);
+            this.ws.onopen = () => {
+              console.log("[WS] 实时通道已连接:", wsUrl);
+            };
+            this.ws.onmessage = (event) => {
+              const payload = JSON.parse(event.data);
+              this.handleRealtimeEvent(payload);
+            };
+            this.ws.onerror = (err) => {
+              console.warn(
+                "[WS] 实时通道连接异常，将仅依赖轮询（实时曲线/成功率不会更新）。" +
+                "请确认服务器/反向代理（如 Nginx）已开启 WebSocket 支持（Upgrade/Connection 头）。",
+                err
+              );
+            };
+            this.ws.onclose = () => {
+              if (this.wsPingTimer) {
+                clearInterval(this.wsPingTimer);
+                this.wsPingTimer = null;
+              }
+            };
+            this.wsPingTimer = setInterval(() => {
+              if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                this.ws.send("ping");
+              }
+            }, 15000);
+          },
+          closeSocket() {
+            if (this.wsPingTimer) {
+              clearInterval(this.wsPingTimer);
+              this.wsPingTimer = null;
+            }
+            if (this.ws) {
+              this.ws.close();
+              this.ws = null;
+            }
+          },
+          handleRealtimeEvent(payload) {
+            if (payload.type === "status") {
+              this.setStatus(payload.status || this.rawStatus);
+              this.applyProgress(payload.progress);
+              if (payload.status === "cancelling") {
+                this.stoppingTask = true;
+              }
+              if (payload.status === "succeeded" || payload.status === "failed" || payload.status === "cancelled") {
+                this.running = false;
+                this.stoppingTask = false;
+              }
+              if (payload.status === "cancelled") {
+                this.resultPreview = this.t("taskCancelled");
+              }
+              if (payload.status === "succeeded" && typeof payload.success_rate === "number") {
+                this.currentSuccessRate = payload.success_rate;
+                this.setSuccessRateHint("finalResult");
+                this.finalSuccessRateLocked = payload.status === "succeeded";
+              }
+              if (payload.status === "succeeded" && typeof payload.best_mAP === "number") {
+                this.currentSuccessRate = payload.best_mAP;
+                this.setSuccessRateHint("finalResult");
+                this.finalSuccessRateLocked = true;
+              }
+              this.updatePerturbationSummary(payload.perturbation_summary);
+            } else if (payload.type === "step") {
+              if (this.shouldFreezeRealtimeUpdates()) {
+                return;
+              }
+              const step = payload.step ?? this.steps.length + 1;
+              this.applyProgress(payload.progress || payload.extra?.progress);
+              if (this.isDefenseTask && typeof payload.extra?.best_mAP === "number") {
+                this.currentSuccessRate = payload.extra.best_mAP;
+                this.setSuccessRateHint("latest");
+              }
+              const curveValue = this.isDefenseTask || this.progress.mode === "queries"
+                ? (payload.loss ?? null)
+                : (payload.success_rate ?? null);
+              this.upsertCurvePoint(step, curveValue);
+              this.updateChart();
+            } else if (payload.type === "metric") {
+              if (this.shouldFreezeRealtimeUpdates()) {
+                return;
+              }
+              if (
+                payload.name === "global_success_rate" &&
+                typeof payload.value === "number" &&
+                !this.finalSuccessRateLocked
+              ) {
+                this.currentSuccessRate = payload.value;
+                const isQueries = !!(this.progress && this.progress.mode === "queries");
+                const completedBatches = payload.step
+                  ? `${payload.step}/${this.progress?.total_batches || payload.step}`
+                  : this.t("latest");
+                this.setSuccessRateHint("cumulativeSuccessHint", { batches: completedBatches });
+                // 白盒攻击不逐步上报 success_rate（base.py 故意传 None），
+                // 因此用引擎按 batch 累计推送的 global_success_rate 来画 ASR 曲线。
+                if (!this.isDefenseTask && !isQueries) {
+                  const step = payload.step ?? this.steps.length + 1;
+                  this.upsertCurvePoint(step, payload.value);
+                  this.updateChart();
+                }
+                // 诊断日志：F12 Console 可看到实时 metric 是否到达前端。
+                console.debug("[WS metric] global_success_rate =", payload.value, "step =", payload.step);
+              } else if (payload.name === "success_rate" && typeof payload.value === "number") {
+                this.currentSuccessRate = payload.value;
+                this.setSuccessRateHint("finalResult");
+                this.finalSuccessRateLocked = true;
+              } else if (this.isDefenseTask && payload.name === "val_mAP" && typeof payload.value === "number") {
+                this.currentSuccessRate = payload.value;
+                this.setSuccessRateHint("latest");
+              } else if (
+                ["linf_mean", "l2_mean", "l0_mean", "l1_mean", "rmsd_mean", "queries_mean"].includes(payload.name) &&
+                typeof payload.value === "number"
+              ) {
+                this.updatePerturbationSummary({ [payload.name]: payload.value });
+              } else if (payload.name === "batch_preview" && payload.value) {
+                this.upsertComparisonPreview(payload.value);
+              }
+            }
+          },
+          pollTask() {
+            if (this.pollTimer) {
+              clearInterval(this.pollTimer);
+            }
+            this.pollTimer = setInterval(async () => {
+              if (!this.taskId) {
+                return;
+              }
+              const response = await fetch(`/api/tasks/${this.taskId}`);
+              if (!response.ok) {
+                return;
+              }
+              const data = await response.json();
+              this.setStatus(data.status);
+              this.applyProgress(data.progress);
+              this.updatePerturbationSummary(data.perturbation_summary);
+              if (Array.isArray(data.batch_previews)) {
+                this.syncComparisonSlides(data.batch_previews);
+              }
+              if (data.status === "cancelling") {
+                this.stoppingTask = true;
+              }
+              if (data.status === "succeeded") {
+                this.running = false;
+                this.stoppingTask = false;
+                if (typeof data.result?.success_rate === "number") {
+                  this.currentSuccessRate = data.result.success_rate;
+                  this.setSuccessRateHint("finalResult");
+                  this.finalSuccessRateLocked = true;
+                }
+                if (typeof data.result?.best_mAP === "number") {
+                  this.currentSuccessRate = data.result.best_mAP;
+                  this.setSuccessRateHint("finalResult");
+                  this.finalSuccessRateLocked = true;
+                }
+                this.updatePerturbationSummary(data.result?.perturbation_norms);
+                this.updatePerturbationSummary(data.result?.metrics);
+                if (Array.isArray(data.result?.batch_previews)) {
+                  this.syncComparisonSlides(data.result.batch_previews);
+                }
+                this.resultPreview = this.formatTaskSummary(data);
+                clearInterval(this.pollTimer);
+              } else if (data.status === "failed") {
+                this.running = false;
+                this.stoppingTask = false;
+                this.resultPreview = this.formatErrorPayload(data.error);
+                clearInterval(this.pollTimer);
+              } else if (data.status === "cancelled") {
+                this.running = false;
+                this.stoppingTask = false;
+                this.resultPreview = this.t("taskCancelled");
+                clearInterval(this.pollTimer);
+              }
+            }, 1200);
+          },
+        },
+      }).mount("#app");
+    </script>
+  </body>
+</html>

@@ -1,0 +1,50 @@
+{
+  "models": {
+    "mlgcn": {
+      "voc2007": {
+        "num_classes": 20,
+        "checkpoint": "${ATTACK_SYSTEM_MODEL_ROOT}/mlgcn/voc2007/model_best.pth.tar",
+        "adj": "${ATTACK_SYSTEM_MODEL_DATA_ROOT}/voc2007/voc2007_adj.pkl",
+        "word_vec": "${ATTACK_SYSTEM_MODEL_DATA_ROOT}/voc2007/glove_word2vec.pkl"
+      }
+    },
+    "mlliw": {
+      "voc2007": {
+        "num_classes": 20,
+        "checkpoint": "${ATTACK_SYSTEM_MODEL_ROOT}/mlliw/voc2007/model_best.pth.tar"
+      }
+    }
+  },
+  "datasets": {
+    "voc2007": {
+      "type": "voc",
+      "num_classes": 20,
+      "root": "${ATTACK_SYSTEM_DATASET_ROOT}/voc2007",
+      "default_split": "test",
+      "images_dir": "files/JPEGImages",
+      "annotation_csv": "classification_{split}.csv",
+      "labels_dir_candidates": [
+        "VOCdevkit/VOC2007/ImageSets/Main",
+        "../VOCdevkit/VOC2007/ImageSets/Main"
+      ]
+    },
+    "nuswide": {
+      "type": "nuswide",
+      "num_classes": 81,
+      "root": "${ATTACK_SYSTEM_DATASET_ROOT}/nuswide",
+      "default_split": "val",
+      "images_dir": "images",
+      "annotation_csv": "nus_wide_data_{split}.csv"
+    },
+    "coco": {
+      "type": "coco",
+      "num_classes": 80,
+      "root": "${ATTACK_SYSTEM_DATASET_ROOT}/coco",
+      "default_split": "val",
+      "images_dir": "{split}2014",
+      "adv_images_dir": "{split}",
+      "annotation_json": "{split}_anno.json",
+      "category_json": "category.json"
+    }
+  }
+}
