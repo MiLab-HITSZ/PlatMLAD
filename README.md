@@ -2,6 +2,66 @@
 
 PlatMLAD 是一个针对多标签图像分类模型的鲁棒性测评平台。它通过浏览器提供统一的算法配置、任务提交、实时监控与结果可视化能力，将白盒梯度攻击、黑盒查询攻击、完全黑盒攻击及对抗防御训练纳入同一框架，并以注册表机制与资源目录化配置保证算法可扩展、数据集与模型可灵活接入。平台采用表现层—业务逻辑层—数据持久层的三层架构，后端以 FastAPI 提供 REST API 与 WebSocket 服务、以攻击/防御引擎统一调度任务，前端基于 Vue3 与 ECharts 实现秒级指标推送与图表展示，使研究人员能够便捷、稳定、可复现地开展多标签模型的对抗鲁棒性测评与攻防算法对比。
 
+## 攻防方法一览与文献出处
+
+平台集成的全部攻防算法均为已有研究的复现实现，对应论文如下（多标签出处指该方法的多标签版本来源，原始方法指其单标签原始文献）。
+
+### 白盒梯度攻击（9 种）
+
+| 平台标识 | 方法 | 多标签出处 | 原始方法 |
+|---|---|---|---|
+| `fgsm` | ML-FGSM | Song 等 [1] | FGSM [6] |
+| `ifgsm` | ML-BIM | Chen 等 [2] | BIM [7] |
+| `mifgsm` | ML-MIM | Chen 等 [2] | MIM [8] |
+| `pgd` | ML-PGD | Chen 等 [2] | PGD [9] |
+| `ml_cw` | ML-CW | Song 等 [1] | C&W [10] |
+| `ml_deepfool` | ML-DeepFool | Song 等 [1] | DeepFool [11] |
+| `ml_jsma` | ML-JSMA | Chen 等 [2] | JSMA [12] |
+| `ml_rank1` / `ml_rank2` | ML-Rank1 / ML-Rank2 | Song 等 [1] 提出的多标签排序攻击 | — |
+| `mla_lp` | MLA-LP | Zhou 等 [3] | — |
+
+### 黑盒攻击（8 种）
+
+| 平台标识 | 方法 | 多标签出处 | 原始方法 |
+|---|---|---|---|
+| `mlae_zoo` | ML-ZOO（分数型） | Chen 等 [4] | ZOO [13] |
+| `mlae_sq` | ML-SA（分数型） | Chen 等 [4] | Square Attack [14] |
+| `mlae_sba` | ML-SBA（分数型） | Chen 等 [4] | SimBA [15] |
+| `boundary_attack` | ML-BA（仅标签） | Chen 等 [4] | Boundary Attack [16] |
+| `hsja` | ML-HSJA（仅标签） | Chen 等 [4] | HopSkipJump [17] |
+| `surfree` | ML-SurFree（仅标签） | Chen 等 [4] | SurFree [18] |
+| `geoda` | ML-GeoDA（仅标签） | Chen 等 [4] | GeoDA [19] |
+| `qeba` | ML-QEBA（仅标签） | Chen 等 [4] | QEBA [20] |
+
+### 对抗防御训练（1 种）
+
+| 平台标识 | 方法 | 出处 |
+|---|---|---|
+| `ml_ncen` | ML-NCEn（负相关集成防御） | Zhang 等 [5] |
+
+### 参考文献
+
+1. Song Q, Jin H, Huang X, et al. Multi-Label Adversarial Perturbations[C]//Proceedings of the IEEE International Conference on Data Mining (ICDM). 2018: 1242-1247. DOI:10.1109/ICDM.2018.00166.
+2. Chen Z, Luo W, Naseem M L, et al. Comprehensive Comparisons of Gradient-Based Multi-Label Adversarial Attacks[J]. Complex & Intelligent Systems, 2024, 10(5): 6667-6692. DOI:10.1007/s40747-024-01506-z.
+3. Zhou N, Luo W, Lin X, et al. Generating Multi-Label Adversarial Examples by Linear Programming[C]//Proceedings of the International Joint Conference on Neural Networks (IJCNN). 2020: 1-8. DOI:10.1109/IJCNN48605.2020.9206614.
+4. Chen Z, Zhou Q, Liu Y, et al. A Comprehensive Transplanting of Black-Box Adversarial Attacks from Multi-Class to Multi-Label Models[J]. Complex & Intelligent Systems, 2025, 11(4): 201. DOI:10.1007/s40747-025-01805-z.
+5. Zhang H, Luo W, Chen Z, et al. Multi-Label Adversarial Defense Scheme Based on Negative Correlation Ensemble[C]//Advances in Swarm Intelligence (ICSI 2023), Lecture Notes in Computer Science. Cham: Springer, 2023: 284-294. DOI:10.1007/978-3-031-36625-3_23.
+6. Goodfellow I J, Shlens J, Szegedy C. Explaining and Harnessing Adversarial Examples[C]//Proceedings of the International Conference on Learning Representations (ICLR). 2015.
+7. Kurakin A, Goodfellow I J, Bengio S. Adversarial Examples in the Physical World[M]//Artificial Intelligence Safety and Security. Boca Raton, FL: Chapman and Hall/CRC, 2018: 99-112.
+8. Dong Y, Liao F, Pang T, et al. Boosting Adversarial Attacks with Momentum[C]//Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR). 2018: 9185-9193.
+9. Madry A, Makelov A, Schmidt L, et al. Towards Deep Learning Models Resistant to Adversarial Attacks[C]//Proceedings of the International Conference on Learning Representations (ICLR). 2018.
+10. Carlini N, Wagner D. Towards Evaluating the Robustness of Neural Networks[C]//Proceedings of the IEEE Symposium on Security and Privacy (S&P). 2017: 39-57.
+11. Moosavi-Dezfooli S M, Fawzi A, Frossard P. DeepFool: A Simple and Accurate Method to Fool Deep Neural Networks[C]//Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR). 2016: 2574-2582.
+12. Papernot N, McDaniel P, Jha S, et al. The Limitations of Deep Learning in Adversarial Settings[C]//Proceedings of the IEEE European Symposium on Security and Privacy (EuroS&P). 2016: 372-387.
+13. Chen P Y, Zhang H, Sharma Y, et al. ZOO: Zeroth Order Optimization Based Black-box Attacks to Deep Neural Networks Without Training Substitute Models[C]//Proceedings of the 10th ACM Workshop on Artificial Intelligence and Security (AISec). 2017: 15-26.
+14. Andriushchenko M, Croce F, Flammarion N, et al. Square Attack: A Query-Efficient Black-Box Adversarial Attack via Random Search[C]//Computer Vision – ECCV 2020. Springer, 2020: 484-501.
+15. Guo C, Gardner J R, You Y, et al. Simple Black-box Adversarial Attacks[C]//Proceedings of the 36th International Conference on Machine Learning (ICML). PMLR Vol. 97, 2019: 2484-2493.
+16. Brendel W, Rauber J, Bethge M. Decision-Based Adversarial Attacks: Reliable Attacks Against Black-Box Machine Learning Models[C]//Proceedings of the International Conference on Learning Representations (ICLR). 2018.
+17. Chen J, Jordan M I, Wainwright M J. HopSkipJumpAttack: A Query-Efficient Decision-Based Attack[C]//Proceedings of the IEEE Symposium on Security and Privacy (S&P). 2020: 1277-1294.
+18. Maho T, Furon T, Le Merrer E. SurFree: A Fast Surrogate-Free Black-Box Attack[C]//Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR). 2021: 10425-10434.
+19. Rahmati A, Moosavi-Dezfooli S M, Frossard P, et al. GeoDA: A Geometric Framework for Black-Box Adversarial Attacks[C]//Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR). 2020: 8443-8452.
+20. Li Y, Li L, Wang L, et al. QEBA: Query-Efficient Boundary-Based Blackbox Attack[C]//Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR). 2020: 5950-5959.
+
 ## 快速了解
 
 这是一个基于 Python、PyTorch、FastAPI 和单文件 Vue3 前端的多标签对抗攻击与防御训练系统。后端入口在 `attack_system/api.py`，前端页面在 `attack_system/web/index_app.html`。
