@@ -6,39 +6,39 @@ PlatMLAD 是一个针对多标签图像分类模型的鲁棒性测评平台。�
 
 ### 白盒攻击（9 种）
 
-| 平台标识 | 方法 | 多标签出处 | 原始方法 |
-|---|---|---|---|
-| `fgsm` | ML-FGSM | [1] | FGSM [10] |
-| `ifgsm` | ML-BIM | [2] | BIM [11] |
-| `mifgsm` | ML-MIM | [2] | MIM [12] |
-| `pgd` | ML-PGD | [2] | PGD [13] |
-| `ml_cw` | ML-CW | [1] | C&W [14] |
-| `ml_deepfool` | ML-DeepFool | [1] | DeepFool [15] |
-| `ml_jsma` | ML-JSMA | [2] | JSMA [16] |
-| `ml_rank1` / `ml_rank2` | ML-Rank1 / ML-Rank2 | [1] | — |
-| `mla_lp` | MLA-LP | [3] | — |
+| 方法 | 多标签出处 | 原始方法 |
+|---|---|---|
+| ML-FGSM | [1] | FGSM [10] |
+| ML-BIM | [2] | BIM [11] |
+| ML-MIM | [2] | MIM [12] |
+| ML-PGD | [2] | PGD [13] |
+| ML-CW | [1] | C&W [14] |
+| ML-DeepFool | [1] | DeepFool [15] |
+| ML-JSMA | [2] | JSMA [16] |
+| ML-Rank1 / ML-Rank2 | [1] | — |
+| MLA-LP | [3] | — |
 
 ### 黑盒攻击（8 种）
 
-| 平台标识 | 方法 | 多标签出处 | 原始方法 |
-|---|---|---|---|
-| `mlae_zoo` | ML-ZOO（分数型） | [4] | ZOO [17] |
-| `mlae_sq` | ML-SA（分数型） | [4] | Square Attack [18] |
-| `mlae_sba` | ML-SBA（分数型） | [4] | SimBA [19] |
-| `boundary_attack` | ML-BA（仅标签） | [5] | Boundary Attack [20] |
-| `hsja` | ML-HSJA（仅标签） | [4] | HopSkipJump [21] |
-| `surfree` | ML-SurFree（仅标签） | [4] | SurFree [22] |
-| `geoda` | ML-GeoDA（仅标签） | [4] | GeoDA [23] |
-| `qeba` | ML-QEBA（仅标签） | [4] | QEBA [24] |
+| 方法 | 多标签出处 | 原始方法 |
+|---|---|---|
+| ML-ZOO | [4] | ZOO [17] |
+| ML-SA | [4] | Square Attack [18] |
+| ML-SBA | [4] | SimBA [19] |
+| ML-BA | [5] | Boundary Attack [20] |
+| ML-HSJA | [4] | HopSkipJump [21] |
+| ML-SurFree | [4] | SurFree [22] |
+| ML-GeoDA | [4] | GeoDA [23] |
+| ML-QEBA | [4] | QEBA [24] |
 
 ### 对抗防御训练（4 种）
 
-| 方法 | 出处 |
-|---|---|
-| ML-NCEn（负相关集成防御，`ml_ncen`） | [6] |
-| ML-GPMR | [7] |
-| ML-GAL | [8] |
-| ML-ADP | [9] |
+| 方法 | 多标签出处 | 原始方法 |
+|---|---|---|
+| ML-NCEn | [6] | — |
+| ML-GPMR | [6] | GPMR [7] |
+| ML-GAL | [6] | GAL [8] |
+| ML-ADP | [6] | ADP [9] |
 
 ## 快速了解
 
