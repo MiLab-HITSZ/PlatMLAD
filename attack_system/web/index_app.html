@@ -617,6 +617,18 @@
         width: 100%;
         height: 340px;
       }
+      .chart-column {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+      }
+      .chart-title {
+        font-weight: 600;
+        font-size: 13px;
+        color: var(--muted);
+        margin: 0 0 2px;
+      }
       .metric-summary {
         display: grid;
         gap: 16px;
@@ -913,6 +925,40 @@
               </select>
               <span v-if="targetedOnlyAttack" class="field-note">{{ t("targetedOnlyNote") }}</span>
             </div>
+            <div class="field" v-if="['label_reduction', 'label_augmentation'].includes(form.target_mode)">
+              <div class="label-row">
+                <label>{{ t("targetLabelIndex") }}</label>
+              </div>
+              <input
+                type="number"
+                v-model.number="form.target_label_index"
+                min="0"
+                :placeholder="form.target_mode === 'label_reduction' ? '14' : '16'"
+              />
+            </div>
+            <div class="field">
+              <div class="label-row">
+                <label>{{ t("successNorm") }}</label>
+                <span class="help" :data-tip="t('successNormNote')">?</span>
+              </div>
+              <select v-model="form.success_norm">
+                <option value="L_inf">L∞</option>
+                <option value="L2">L2</option>
+                <option value="L1">L1</option>
+                <option value="L0">L0</option>
+              </select>
+            </div>
+            <div class="field" v-if="form.success_norm">
+              <div class="label-row">
+                <label>{{ t("successNormThreshold") }}</label>
+              </div>
+              <input
+                type="number"
+                v-model.number="form.success_norm_threshold"
+                min="0"
+                step="0.1"
+              />
+            </div>
             <div class="field">
               <div class="label-row">
                 <label>{{ t("norm") }}</label>
@@ -1179,12 +1225,17 @@
             <div class="metric-meta">{{ successRateHint }}</div>
             <div class="metric-list">
               <div v-for="item in summaryMetricRows" :key="item.key" class="metric-row">
-                <span class="metric-name">{{ item.label }}</span>
+                <span class="metric-name" v-html="item.label"></span>
                 <span class="metric-number">{{ formatSummaryMetricValue(item.key, item.value) }}</span>
               </div>
             </div>
           </div>
-          <div id="metricChart" class="chart"></div>
+          <div class="chart-column">
+            <div class="chart-block">
+              <div class="chart-title">{{ isDefenseTask ? t("loss") : t("asr") }}</div>
+              <div id="metricChart" class="chart"></div>
+            </div>
+          </div>
         </div>
         <div class="muted" style="margin-top: 10px;">
           {{ currentCurveNote }}
@@ -1383,6 +1434,16 @@
           hideAll: "隐藏全部标签",
           showAll: "显示全部标签",
           singleHideRandom: "随机隐藏一个标签",
+          hideSingle: "隐藏单个标签",
+          randomFlip: "随机翻转",
+          extremeFlip: "极端翻转",
+          labelReduction: "类别减少（隐藏指定标签）",
+          labelAugmentation: "类别增加（增强指定标签）",
+          targetLabelIndex: "指定标签索引",
+          successNorm: "扰动范数",
+          successNormNote: "扰动范数超过扰动约束阈值的样本，即使达成攻击目标也判为失败",
+          noConstraint: "无约束",
+          successNormThreshold: "扰动约束阈值",
           singleAddRandom: "随机增加一个标签",
           targetedOnlyNote: "当前攻击仅支持 targeted 模式。",
           randomTargetNotImplemented: "当前版本暂未实现随机目标攻击策略。",
@@ -1434,10 +1495,10 @@
           rankingProblem: "排序问题",
           optimizationAttack: "优化攻击",
           gradientAttack: "梯度攻击",
-          linfNorm: "L∞ 范数",
-          l2Norm: "L2 范数",
-          l0Norm: "L0 范数",
-          l1Norm: "L1 范数",
+          linfNorm: "L<sub>∞</sub> 范数",
+          l2Norm: "L<sub>2</sub> 范数",
+          l0Norm: "L<sub>0</sub> 范数",
+          l1Norm: "L<sub>1</sub> 范数",
           defenseMethod: "防御方法",
           startDefense: "开始训练",
           epochs: "训练轮数",
@@ -1484,6 +1545,7 @@
           loss: "loss",
           l2Distance: "L2 distance",
           step: "step",
+          batch: "批次",
           query: "查询",
         },
         en: {
@@ -1532,6 +1594,16 @@
           hideAll: "Hide All Labels",
           showAll: "Show All Labels",
           singleHideRandom: "Hide One Random Label",
+          hideSingle: "Hide Single Label",
+          randomFlip: "Random Flip",
+          extremeFlip: "Extreme Flip",
+          labelReduction: "Label Reduction (hide fixed label)",
+          labelAugmentation: "Label Augmentation (add fixed label)",
+          targetLabelIndex: "Target Label Index",
+          successNorm: "Perturbation Norm",
+          successNormNote: "Samples whose perturbation norm exceeds the perturbation threshold count as failures even if the attack goal is met",
+          noConstraint: "None",
+          successNormThreshold: "Perturbation Threshold",
           singleAddRandom: "Add One Random Label",
           targetedOnlyNote: "The selected attack only supports targeted mode.",
           randomTargetNotImplemented: "Random targeted strategies are not implemented yet.",
@@ -1583,10 +1655,10 @@
           rankingProblem: "Ranking",
           optimizationAttack: "Optimization Attack",
           gradientAttack: "Gradient Attack",
-          linfNorm: "L∞ Norm",
-          l2Norm: "L2 Norm",
-          l0Norm: "L0 Norm",
-          l1Norm: "L1 Norm",
+          linfNorm: "L<sub>∞</sub> Norm",
+          l2Norm: "L<sub>2</sub> Norm",
+          l0Norm: "L<sub>0</sub> Norm",
+          l1Norm: "L<sub>1</sub> Norm",
           defenseMethod: "Defense Method",
           startDefense: "Start Training",
           epochs: "Epochs",
@@ -1633,6 +1705,7 @@
           loss: "loss",
           l2Distance: "L2 distance",
           step: "step",
+          batch: "batch",
           query: "query",
         },
       };
@@ -1660,7 +1733,10 @@
               attack_name: "fgsm",
               model_name: "mlgcn",
               dataset_name: "voc2012",
-              target_mode: "untargeted",
+              target_mode: "hide_all",
+              target_label_index: null,
+              success_norm: "L_inf",
+              success_norm_threshold: null,
               norm: "L_inf",
               epsilon: 0.1,
               step_size: 0.01,
@@ -1692,18 +1768,22 @@
               l2_threshold: null,
               early_stop_threshold: null,
               init_num_evals: 100,
-              max_num_evals: 1000,
+              max_num_evals: 10000,
               search_gamma: 1.0,
               sub_dim: 75,
               grad_estimator_batch_size: 40,
               sigma: 0.0002,
               mu: 0.6,
               p_init: 0.05,
-              max_changes: 3010,
               simba_seed: 123,
               zoo_finite_diff: 0.5,
               zoo_query_batch_size: 8,
-              low_dim_size: 224,
+              spatial_factor: 4.0,
+              lp_threshold_step: 0.05,
+              lp_min_threshold: 0.1,
+              lp_stall_iters: 5,
+              lp_time_limit: 0,
+              lp_box_bound: 1.0,
               surfree_bs_gamma: 0.01,
               surfree_bs_max_iteration: 10,
               surfree_theta_max: 30,
@@ -1724,6 +1804,9 @@
             ws: null,
             wsPingTimer: null,
             metricChart: null,
+            l2MetricChart: null,
+            asrPoints: [],
+            l2Points: [],
             steps: [],
             curveValues: [],
             currentQueryCurveBatch: null,
@@ -1747,7 +1830,10 @@
             comparisonSlides: [],
             currentComparisonIndex: 0,
             previousNonCWForm: {
-              target_mode: "untargeted",
+              target_mode: "hide_all",
+              target_label_index: null,
+              success_norm: "L_inf",
+              success_norm_threshold: null,
               norm: "L_inf",
               max_iters: 10,
             },
@@ -1876,7 +1962,12 @@
                 label: this.t("filterByStrategy"),
                 options: [
                   { value: "untargeted", label: this.t("untargeted") },
+                  { value: "hide_single", label: this.t("hideSingle") },
                   { value: "hide_all", label: this.t("hideAll") },
+                  { value: "random_flip", label: this.t("randomFlip") },
+                  { value: "extreme_flip", label: this.t("extremeFlip") },
+                  { value: "label_reduction", label: this.t("labelReduction") },
+                  { value: "label_augmentation", label: this.t("labelAugmentation") },
                   { value: "show_all", label: this.t("showAll") },
                 ],
               },
@@ -1916,10 +2007,20 @@
               : this.deriveTargetStrategiesFromModes(this.currentAttackConfig.supported_attack_modes);
           },
           targetModeOptions() {
-            return this.currentAttackTargetStrategies.map((strategy) => ({
-              value: strategy,
-              label: this.getTargetStrategyLabel(strategy),
-            }));
+            const limits = this.currentAttackConfig.target_strategy_dataset_limits || {};
+            return this.currentAttackTargetStrategies
+              .filter((strategy) => strategy !== "untargeted")
+              .filter((strategy) => {
+                const allowed = limits[strategy];
+                if (Array.isArray(allowed) && allowed.length) {
+                  return allowed.includes(this.form.dataset_name);
+                }
+                return true;
+              })
+              .map((strategy) => ({
+                value: strategy,
+                label: this.getTargetStrategyLabel(strategy),
+              }));
           },
           currentAttackSchema() {
             return this.currentAttackConfig.schema || {};
@@ -2197,6 +2298,11 @@
               untargeted: this.t("untargeted"),
               hide_all: this.t("hideAll"),
               show_all: this.t("showAll"),
+              hide_single: this.t("hideSingle"),
+              random_flip: this.t("randomFlip"),
+              extreme_flip: this.t("extremeFlip"),
+              label_reduction: this.t("labelReduction"),
+              label_augmentation: this.t("labelAugmentation"),
               single_hide_random: this.t("singleHideRandom"),
               single_add_random: this.t("singleAddRandom"),
             };
@@ -2212,7 +2318,15 @@
               strategies.push("untargeted");
             }
             if (supportedModes.includes("targeted")) {
-              strategies.push("hide_all", "show_all");
+              strategies.push(
+                "hide_single",
+                "hide_all",
+                "random_flip",
+                "extreme_flip",
+                "label_reduction",
+                "label_augmentation",
+                "show_all"
+              );
             }
             return strategies;
           },
@@ -2259,11 +2373,15 @@
               sigma: "sigma",
               mu: "mu",
               p_init: "p_init",
-              max_changes: "max_changes",
               simba_seed: "simba_seed",
               zoo_finite_diff: "zoo_finite_diff",
               zoo_query_batch_size: "zoo_query_batch_size",
-              low_dim_size: "low_dim_size",
+              spatial_factor: "spatial_factor",
+              lp_threshold_step: "lp_threshold_step",
+              lp_min_threshold: "lp_min_threshold",
+              lp_stall_iters: "lp_stall_iters",
+              lp_time_limit: "lp_time_limit",
+              lp_box_bound: "lp_box_bound",
               surfree_bs_gamma: "surfree_bs_gamma",
               surfree_bs_max_iteration: "surfree_bs_max_iteration",
               surfree_theta_max: "surfree_theta_max",
@@ -2402,6 +2520,7 @@
             if (shouldResetQueryCurve) {
               this.steps = [];
               this.curveValues = [];
+              this.l2Points = [];
               this.currentQueryCurveBatch = nextBatch;
               this.updateChart();
             }
@@ -2423,6 +2542,23 @@
             }
             this.steps.push(stepValue);
             this.curveValues.push(numericValue);
+          },
+          upsertPoint(points, x, value) {
+            if (value === null || value === undefined || value === "") {
+              return;
+            }
+            const numericValue = Number(value);
+            const numericX = Number(x);
+            if (!Number.isFinite(numericValue) || !Number.isFinite(numericX)) {
+              return;
+            }
+            const existingIndex = points.findIndex((point) => point[0] === numericX);
+            if (existingIndex >= 0) {
+              points.splice(existingIndex, 1, [numericX, numericValue]);
+              return;
+            }
+            points.push([numericX, numericValue]);
+            points.sort((left, right) => left[0] - right[0]);
           },
           isTerminalStatus(status) {
             return ["succeeded", "failed", "cancelled"].includes(status);
@@ -2489,8 +2625,8 @@
             if (request.defense_name) {
               const savedFiles = Array.isArray(result.saved_files) ? result.saved_files.join("\n") : "--";
               const lines = [
-                this.t("defenseTaskSummaryModel", { value: request.model_name || "--" }),
-                this.t("defenseTaskSummaryDataset", { value: request.dataset_name || "--" }),
+                this.t("defenseTaskSummaryModel", { value: this.modelDisplayLabel(request.model_name) }),
+                this.t("defenseTaskSummaryDataset", { value: this.datasetDisplayLabel(request.dataset_name) }),
                 this.t("defenseTaskSummaryDefense", { value: request.defense_name || "--" }),
                 this.t("defenseTaskSummaryEpochs", { value: request.epochs ?? "--" }),
                 this.t("defenseTaskSummaryBestMAP", { value: typeof result.best_mAP === "number" ? result.best_mAP.toFixed(3) : "--" }),
@@ -2502,9 +2638,9 @@
               ? result.metrics.queries_mean
               : null;
             const lines = [
-              this.t("taskSummaryModel", { value: request.model_name || "--" }),
-              this.t("taskSummaryDataset", { value: request.dataset_name || "--" }),
-              this.t("taskSummaryAttack", { value: request.attack_name || "--" }),
+              this.t("taskSummaryModel", { value: this.modelDisplayLabel(request.model_name) }),
+              this.t("taskSummaryDataset", { value: this.datasetDisplayLabel(request.dataset_name) }),
+              this.t("taskSummaryAttack", { value: this.attackDisplayLabel(request.attack_name) }),
               this.t("taskSummarySteps", { value: result.num_steps ?? request.max_iters ?? "--" }),
               this.t("taskSummaryTotalSamples", { value: result.processed_image_count ?? "--" }),
               this.t("taskSummarySuccessfulSamples", { value: result.successful_image_count ?? "--" }),
@@ -2520,6 +2656,23 @@
               return "--";
             }
             return `${(value * 100).toFixed(2)}%`;
+          },
+          attackDisplayLabel(value) {
+            if (!value) {
+              return "--";
+            }
+            const attack = this.normalizedAttacks.find((item) => item.value === value);
+            return attack ? attack.label : value;
+          },
+          modelDisplayLabel(value) {
+            if (!value) {
+              return "--";
+            }
+            const model = (this.config.models || []).find((item) => item.value === value);
+            return model ? model.label : value;
+          },
+          datasetDisplayLabel(value) {
+            return value || "--";
           },
           formatMAP(value) {
             if (typeof value !== "number" || Number.isNaN(value)) {
@@ -2551,10 +2704,7 @@
             if (typeof value !== "number" || Number.isNaN(value)) {
               return "--";
             }
-            if (key === "l0_mean") {
-              return value.toFixed(2);
-            }
-            return value.toFixed(6);
+            return value.toFixed(4);
           },
           formatSummaryMetricValue(key, value) {
             if (key === "queries_mean") {
@@ -2627,61 +2777,92 @@
             this.metricChart.setOption({
               tooltip: { trigger: "axis" },
               legend: { data: [this.t("asr")] },
-              xAxis: { type: "category", name: this.t("step"), data: [] },
-              yAxis: { type: "value", name: this.t("asr"), axisLabel: { hideOverlap: true, margin: 10 } },
+              xAxis: [{ type: "value", name: this.t("batch"), min: 0, minInterval: 1 }],
+              yAxis: [{ type: "value", name: this.t("asr"), min: 0, max: 1.2, axisLabel: { hideOverlap: true, margin: 10 } }],
               series: [{ name: this.t("asr"), type: "line", smooth: true, showSymbol: false, data: [] }],
               animation: false,
             });
-            window.addEventListener("resize", () => this.metricChart && this.metricChart.resize());
+            const l2Element = document.getElementById("l2Chart");
+            if (l2Element) {
+              this.l2MetricChart = echarts.init(l2Element);
+              this.l2MetricChart.setOption({
+                tooltip: { trigger: "axis" },
+                legend: { data: [this.t("l2Distance")] },
+                xAxis: [{ type: "value", name: this.t("query"), min: 0 }],
+                yAxis: [{ type: "value", name: this.t("l2Distance"), axisLabel: { hideOverlap: true, margin: 10 } }],
+                series: [{ name: this.t("l2Distance"), type: "line", smooth: true, showSymbol: false, data: [] }],
+                animation: false,
+              });
+            }
+            window.addEventListener("resize", () => {
+              if (this.metricChart) this.metricChart.resize();
+              if (this.l2MetricChart) this.l2MetricChart.resize();
+            });
           },
           updateChartLabels() {
-            if (!this.metricChart) {
-              return;
-            }
-            const queryMode = this.progress.mode === "queries";
-            let yAxisLabel;
-            if (this.isDefenseTask) {
-              yAxisLabel = this.t("loss");
-            } else if (queryMode) {
-              yAxisLabel = this.t("l2Distance");
-            } else {
-              yAxisLabel = this.t("asr");
-            }
-            this.metricChart.setOption({
-              legend: { data: [yAxisLabel] },
-              xAxis: { name: queryMode ? this.t("query") : this.t("step") },
-              yAxis: { name: yAxisLabel },
-              series: [{ name: yAxisLabel }],
-            });
+            this.updateChart();
           },
           updateChart() {
             if (!this.metricChart) {
               return;
             }
-            if (this.progress.mode === "queries") {
-              const points = this.steps
-                .map((step, index) => [Number(step), Number(this.curveValues[index])])
-                .filter(([step, value]) => Number.isFinite(step) && Number.isFinite(value))
-                .sort((left, right) => left[0] - right[0]);
-              const yBounds = this.buildValueAxisBounds(points.map(([, value]) => value), { zeroMin: true });
+            if (this.isDefenseTask) {
+              const yBounds = this.buildValueAxisBounds(this.curveValues);
               this.metricChart.setOption({
-                xAxis: { type: "value", name: this.t("query"), min: 0 },
-                yAxis: { name: this.t("l2Distance"), ...yBounds },
-                series: [{ name: this.t("l2Distance"), type: "line", smooth: true, showSymbol: false, data: points }],
+                legend: { data: [this.t("loss")] },
+                xAxis: [{ type: "category", name: this.t("step"), data: this.steps.map((step) => String(step)) }],
+                yAxis: [{ type: "value", name: this.t("loss"), ...yBounds }],
+                series: [
+                  { name: this.t("loss"), type: "line", smooth: true, showSymbol: false, data: this.curveValues },
+                ],
               });
               return;
             }
-            const yAxisLabel = this.isDefenseTask ? this.t("loss") : this.t("asr");
-            const yBounds = this.buildValueAxisBounds(this.curveValues);
+            // 图 1：ASR（按已完成批次），白盒黑盒统一
+            const asrBounds = this.buildValueAxisBounds(this.asrPoints.map((point) => point[1]), { zeroMin: true });
             this.metricChart.setOption({
-              xAxis: { type: "category", name: this.t("step"), data: this.steps.map((step) => String(step)) },
-              yAxis: { name: yAxisLabel, ...yBounds },
-              series: [{ name: yAxisLabel, type: "line", smooth: true, showSymbol: false, data: this.curveValues }],
+              legend: { data: [this.t("asr")] },
+              xAxis: [{ type: "value", name: this.t("batch"), min: 0, minInterval: 1 }],
+              yAxis: [{ type: "value", name: this.t("asr"), min: 0, max: 1.2 }],
+              series: [
+                {
+                  name: this.t("asr"),
+                  type: "line",
+                  smooth: true,
+                  showSymbol: false,
+                  data: this.asrPoints,
+                },
+              ],
             });
+            // 图 2：L2（黑盒按查询数，白盒按已完成批次）
+            if (this.l2MetricChart) {
+              const queryMode = this.progress.mode === "queries";
+              const l2Bounds = this.buildValueAxisBounds(this.l2Points.map((point) => point[1]), { zeroMin: true });
+              this.l2MetricChart.setOption({
+                legend: { data: [this.t("l2Distance")] },
+                xAxis: [
+                  queryMode
+                    ? { type: "value", name: this.t("query"), min: 0 }
+                    : { type: "value", name: this.t("batch"), min: 0, minInterval: 1 },
+                ],
+                yAxis: [{ type: "value", name: this.t("l2Distance"), ...l2Bounds }],
+                series: [
+                  {
+                    name: this.t("l2Distance"),
+                    type: "line",
+                    smooth: true,
+                    showSymbol: false,
+                    data: this.l2Points,
+                  },
+                ],
+              });
+            }
           },
           resetRealtimePanels() {
             this.steps = [];
             this.curveValues = [];
+            this.asrPoints = [];
+            this.l2Points = [];
             this.currentSuccessRate = null;
             this.setSuccessRateHint("waitRealtime");
             this.finalSuccessRateLocked = false;
@@ -2756,7 +2937,7 @@
             this.taskId = "";
             this.resetRealtimePanels();
             try {
-              if (["single_hide_random", "single_add_random"].includes(this.form.target_mode)) {
+              if (["single_add_random"].includes(this.form.target_mode)) {
                 throw new Error(this.t("randomTargetNotImplementedDetailed"));
               }
               if (this.targetedOnlyAttack && this.form.target_mode === "untargeted") {
@@ -2766,6 +2947,19 @@
               const payload = { ...this.form };
               payload.attack_mode = payload.target_mode === "untargeted" ? "untargeted" : "targeted";
               payload.target_strategy = payload.target_mode === "untargeted" ? null : payload.target_mode;
+              if (!["label_reduction", "label_augmentation"].includes(payload.target_strategy)) {
+                payload.target_label_index = null;
+              }
+              if (!payload.success_norm) {
+                payload.success_norm = null;
+                payload.success_norm_threshold = null;
+              } else if (
+                payload.success_norm_threshold === "" ||
+                payload.success_norm_threshold === null ||
+                !Number.isFinite(Number(payload.success_norm_threshold))
+              ) {
+                throw new Error(this.t("successNormThreshold"));
+              }
               delete payload.target_mode;
               payload.norm = payload.norm || (this.currentSupportedNorms[0] || "L_inf");
               payload.checkpoint_path = payload.checkpoint_path || null;
@@ -2953,7 +3147,11 @@
               const curveValue = this.isDefenseTask || this.progress.mode === "queries"
                 ? (payload.loss ?? null)
                 : (payload.success_rate ?? null);
-              this.upsertCurvePoint(step, curveValue);
+              if (!this.isDefenseTask && this.progress.mode === "queries") {
+                this.upsertPoint(this.l2Points, step, payload.loss ?? null);
+              } else {
+                this.upsertCurvePoint(step, curveValue);
+              }
               this.updateChart();
             } else if (payload.type === "metric") {
               if (this.shouldFreezeRealtimeUpdates()) {
@@ -2970,15 +3168,25 @@
                   ? `${payload.step}/${this.progress?.total_batches || payload.step}`
                   : this.t("latest");
                 this.setSuccessRateHint("cumulativeSuccessHint", { batches: completedBatches });
-                // 白盒攻击不逐步上报 success_rate（base.py 故意传 None），
-                // 因此用引擎按 batch 累计推送的 global_success_rate 来画 ASR 曲线。
-                if (!this.isDefenseTask && !isQueries) {
-                  const step = payload.step ?? this.steps.length + 1;
-                  this.upsertCurvePoint(step, payload.value);
+                // ASR 曲线：白盒与黑盒统一按已完成批次绘制累计 ASR。
+                if (!this.isDefenseTask) {
+                  const step = payload.step ?? (this.asrPoints.length + 1);
+                  this.upsertPoint(this.asrPoints, step, payload.value);
                   this.updateChart();
                 }
                 // 诊断日志：F12 Console 可看到实时 metric 是否到达前端。
                 console.debug("[WS metric] global_success_rate =", payload.value, "step =", payload.step);
+              } else if (
+                payload.name === "global_l2_mean" &&
+                typeof payload.value === "number" &&
+                !this.finalSuccessRateLocked
+              ) {
+                // 白盒攻击的 L2 曲线：引擎按已完成批次推送累计平均 L2。
+                if (!this.isDefenseTask && this.progress.mode !== "queries") {
+                  const step = payload.step ?? (this.l2Points.length + 1);
+                  this.upsertPoint(this.l2Points, step, payload.value);
+                  this.updateChart();
+                }
               } else if (payload.name === "success_rate" && typeof payload.value === "number") {
                 this.currentSuccessRate = payload.value;
                 this.setSuccessRateHint("finalResult");

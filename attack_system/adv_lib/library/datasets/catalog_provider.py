@@ -9,6 +9,16 @@ import torch
 from torch.utils.data import DataLoader, Dataset, Subset
 from torchvision import transforms
 
+from adv_lib.core.constants import (
+    DEFAULT_AUGMENTATION_LABEL_INDEX,
+    DEFAULT_REDUCTION_LABEL_INDEX,
+    TARGETED,
+    TARGET_STRATEGY_HIDE_SINGLE,
+    TARGET_STRATEGY_LABEL_AUGMENTATION,
+    TARGET_STRATEGY_LABEL_REDUCTION,
+    TARGET_STRATEGY_RANDOM_FLIP,
+    TARGET_STRATEGY_SINGLE_HIDE_RANDOM,
+)
 from adv_lib.core.exceptions import DatasetAssetNotFoundError, DatasetConfigError
 from adv_lib.library.datasets.coco_adapter import COCOMultiLabelDataset
 from adv_lib.library.datasets.config import (
@@ -169,25 +179,105 @@ class CatalogDatasetProvider(BaseDatasetProvider):
         dataset_size = len(dataset)
         request.extra_params["_resolved_dataset_size"] = dataset_size
 
+        qualifying_indices = self._resolve_qualifying_indices(dataset=dataset, request=request)
+        if qualifying_indices is not None:
+            request.extra_params["_qualifying_sample_count"] = len(qualifying_indices)
+            if not qualifying_indices:
+                raise DatasetConfigError(
+                    "没有满足目标策略样本条件的图片（隐藏单标签/随机翻转需要至少两个正标签，"
+                    "类别减少需要样本包含指定标签，类别增加需要样本不包含指定标签）。"
+                )
+
         raw_sample_count = request.extra_params.get("sample_count")
         if raw_sample_count is None:
-            request.extra_params["_resolved_sample_count"] = dataset_size
-            return dataset
+            if qualifying_indices is None:
+                request.extra_params["_resolved_sample_count"] = dataset_size
+                return dataset
+            request.extra_params["_resolved_sample_count"] = len(qualifying_indices)
+            return Subset(dataset, qualifying_indices)
 
         sample_count = int(raw_sample_count)
         if sample_count <= 0:
             raise DatasetConfigError("sample_count 必须大于 0。")
-        if sample_count >= dataset_size:
-            request.extra_params["_resolved_sample_count"] = dataset_size
-            return dataset
+
+        pool = qualifying_indices if qualifying_indices is not None else list(range(dataset_size))
+        if sample_count >= len(pool):
+            request.extra_params["_resolved_sample_count"] = len(pool)
+            return Subset(dataset, pool) if qualifying_indices is not None else dataset
 
         generator: torch.Generator | None = None
         if request.seed is not None:
             generator = torch.Generator().manual_seed(int(request.seed))
-        indices = torch.randperm(dataset_size, generator=generator).tolist()
-        selected_indices = indices[:sample_count]
+        indices = torch.randperm(len(pool), generator=generator).tolist()
+        selected_indices = [pool[i] for i in indices[:sample_count]]
         request.extra_params["_resolved_sample_count"] = sample_count
         return Subset(dataset, selected_indices)
+
+    @staticmethod
+    def _dataset_label_matrix(dataset: Dataset) -> torch.Tensor | None:
+        """Return an (N, C) binary label matrix without loading images."""
+
+        records = getattr(dataset, "records", None)  # VOC: list[(name, tensor)]
+        if records:
+            return torch.stack([(labels > 0).to(torch.float32) for _, labels in records])
+        images = getattr(dataset, "images", None)  # NUS-WIDE: list[(name, tensor)]
+        if images and isinstance(images[0], tuple):
+            return torch.stack([(labels > 0).to(torch.float32) for _, labels in images])
+        samples = getattr(dataset, "samples", None)  # COCO: list[dict]
+        num_classes = getattr(dataset, "num_classes", None)
+        if samples and num_classes:
+            matrix = torch.zeros(len(samples), int(num_classes), dtype=torch.float32)
+            for row, sample in enumerate(samples):
+                for label_index in sample.get("labels", []):
+                    matrix[row, int(label_index)] = 1.0
+            return matrix
+        return None
+
+    def _resolve_qualifying_indices(
+        self,
+        *,
+        dataset: Dataset,
+        request: AttackRequest,
+    ) -> list[int] | None:
+        """Filter sample indices by the target-strategy sample requirements."""
+
+        if request.attack_mode != TARGETED:
+            return None
+        strategy = str(request.extra_params.get("target_strategy") or "").strip()
+        needs_labels = {
+            TARGET_STRATEGY_HIDE_SINGLE,
+            TARGET_STRATEGY_SINGLE_HIDE_RANDOM,
+            TARGET_STRATEGY_RANDOM_FLIP,
+            TARGET_STRATEGY_LABEL_REDUCTION,
+            TARGET_STRATEGY_LABEL_AUGMENTATION,
+        }
+        if strategy not in needs_labels:
+            return None
+        matrix = self._dataset_label_matrix(dataset)
+        if matrix is None:
+            return None
+        positives = matrix.sum(dim=1)
+        if strategy in {TARGET_STRATEGY_HIDE_SINGLE, TARGET_STRATEGY_SINGLE_HIDE_RANDOM}:
+            mask = positives >= 2
+        elif strategy == TARGET_STRATEGY_RANDOM_FLIP:
+            mask = (positives >= 2) & (positives <= matrix.shape[1] - 1)
+        else:
+            default_index = (
+                DEFAULT_REDUCTION_LABEL_INDEX
+                if strategy == TARGET_STRATEGY_LABEL_REDUCTION
+                else DEFAULT_AUGMENTATION_LABEL_INDEX
+            )
+            raw_index = request.extra_params.get("target_label_index")
+            label_index = default_index if raw_index in (None, "") else int(raw_index)
+            if not 0 <= label_index < matrix.shape[1]:
+                raise DatasetConfigError(
+                    f"指定的目标标签索引 {label_index} 超出范围（数据集共 {matrix.shape[1]} 类）。"
+                )
+            if strategy == TARGET_STRATEGY_LABEL_REDUCTION:
+                mask = matrix[:, label_index] > 0.5
+            else:
+                mask = matrix[:, label_index] <= 0.5
+        return torch.nonzero(mask, as_tuple=False).flatten().tolist()
 
     def _resolve_split_value(
         self,

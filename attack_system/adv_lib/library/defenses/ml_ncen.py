@@ -216,7 +216,15 @@ def get_ncen_reg_term(
     model_num: int,
     aggregate_device: torch.device | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Compute NCEn cosine and norm regularization terms."""
+    """Compute the NCEn regularization terms (reference `get_project_loss_NC`, norm_cos).
+
+    与参考实现 ml_liw_model/train.py 一致：
+      norm: a_i = (||g_i|| - gn) / gn, b_i = sum_{j!=i} (||g_j|| - gn) / gn,
+            norm_loss = log(sum_i exp(a_i * b_i)).mean()
+      cos:  cos1_i = cos(g_i, g_ens), cos2_i = sum_{j!=i} cos(g_j, g_ens),
+            cos_loss = log(sum_i exp(cos1_i * cos2_i)).mean()
+    """
+
     if aggregate_device is None:
         aggregate_device = grads_list[0].device
     normalized_grads = [grad.to(aggregate_device) for grad in grads_list]
@@ -235,21 +243,24 @@ def get_ncen_reg_term(
     g_avg /= model_num
 
     eps = 1e-8
-    reg_cos = torch.zeros((), device=aggregate_device)
-    reg_norm = torch.zeros((), device=aggregate_device)
+    batch_shape = norms[0].shape
+    norm_sum = torch.zeros(batch_shape, device=aggregate_device)
+    cos_sum = torch.zeros(batch_shape, device=aggregate_device)
     for i in range(model_num):
-        cs_i = F.cosine_similarity(flatten_grads[i], flatten_ensemble, dim=1)
-        sum_cs_j = torch.zeros_like(cs_i)
-        sum_diff_j = torch.zeros_like(g_avg)
+        a_i = (norms[i] - g_avg) / (g_avg + eps)
+        b_i = torch.zeros(batch_shape, device=aggregate_device)
+        cos1_i = F.cosine_similarity(flatten_grads[i], flatten_ensemble, dim=1)
+        cos2_i = torch.zeros(batch_shape, device=aggregate_device)
         for j in range(model_num):
             if i == j:
                 continue
-            cs_j = F.cosine_similarity(flatten_grads[j], flatten_ensemble, dim=1)
-            sum_cs_j += cs_j
-            sum_diff_j += norms[j] - g_avg
-        reg_cos += (cs_i * sum_cs_j).mean()
-        reg_norm += (((norms[i] - g_avg) * sum_diff_j) / (g_avg**2 + eps)).mean()
+            b_i += (norms[j] - g_avg) / (g_avg + eps)
+            cos2_i += F.cosine_similarity(flatten_grads[j], flatten_ensemble, dim=1)
+        norm_sum += torch.exp(a_i * b_i)
+        cos_sum += torch.exp(cos1_i * cos2_i)
 
+    reg_norm = torch.log(norm_sum).mean()
+    reg_cos = torch.log(cos_sum).mean()
     return reg_cos, reg_norm
 
 
@@ -915,8 +926,6 @@ class MLNCEnDefense(BaseDefense):
 
             feature_list: list[torch.Tensor] = []
             loss_bce_list: list[torch.Tensor] = []
-            losses_P: list[torch.Tensor] = []
-            losses_N: list[torch.Tensor] = []
 
             for i, model in enumerate(model_list):
                 model_device = model_devices[i]
@@ -926,8 +935,6 @@ class MLNCEnDefense(BaseDefense):
                 feature_list.append(f)
 
                 target_i = target_bce.to(model_device)
-                mask_P_i = mask_P.to(model_device)
-                mask_N_i = mask_N.to(model_device)
                 bce_mask_i = bce_mask.to(model_device)
 
                 if inp is not None:
@@ -936,32 +943,21 @@ class MLNCEnDefense(BaseDefense):
                     output = model(f)
 
                 pixel_bce = F.binary_cross_entropy_with_logits(output, target_i, reduction="none")
-                loss_p_i = (pixel_bce * mask_P_i).sum() / (mask_P_i.sum() + 1e-8)
-                loss_n_i = (pixel_bce * mask_N_i).sum() / (mask_N_i.sum() + 1e-8)
-                losses_P.append(loss_p_i)
-                losses_N.append(loss_n_i)
                 loss_bce_list.append((pixel_bce * bce_mask_i).sum() / (bce_mask_i.sum() + 1e-8))
 
-            grads_P = torch.autograd.grad(
-                losses_P,
-                feature_list,
-                grad_outputs=[torch.ones_like(loss) for loss in losses_P],
-                retain_graph=True,
-                create_graph=True,
-            )
-            grads_N = torch.autograd.grad(
-                losses_N,
-                feature_list,
-                grad_outputs=[torch.ones_like(loss) for loss in losses_N],
-                retain_graph=True,
-                create_graph=True,
-            )
-
-            reg_P_cos, reg_P_norm = get_ncen_reg_term(list(grads_P), len(model_list), aggregate_device=aggregate_device)
-            reg_N_cos, reg_N_norm = get_ncen_reg_term(list(grads_N), len(model_list), aggregate_device=aggregate_device)
-            reg_loss = para_cos * (reg_P_cos + reg_N_cos) + para_norm * (reg_P_norm + reg_N_norm)
+            # 与参考 train_ncen 一致：对集成总损失求输入梯度，计算单个 NCEn 正则项
             avg_loss = self.mean_losses_on_device(loss_bce_list, aggregate_device)
-            total_train_loss = avg_loss + reg_loss
+            x_grads = torch.autograd.grad(
+                avg_loss,
+                feature_list,
+                create_graph=True,
+                allow_unused=False,
+            )
+            reg_cos, reg_norm = get_ncen_reg_term(
+                list(x_grads), len(model_list), aggregate_device=aggregate_device
+            )
+            reg_loss = para_cos * reg_cos + para_norm * reg_norm
+            total_train_loss = avg_loss.to(aggregate_device) + reg_loss
             total_train_loss.backward()
 
             for model in model_list:

@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 
 torch = pytest.importorskip("torch")
@@ -35,9 +35,21 @@ def test_black_box_attacks_expose_metadata() -> None:
 
     metadata = {item["value"]: item for item in get_attacks_metadata()}
 
-    for name in ("boundary_attack", "geoda", "hsja", "mlae_sba", "mlae_sq", "mlae_zoo", "qeba", "surfree"):
+    label_only = ("boundary_attack", "geoda", "hsja", "qeba", "surfree")
+    score_based = ("mlae_sba", "mlae_sq", "mlae_zoo")
+    for name in label_only + score_based:
         assert metadata[name]["attack_setting"] == "black_box"
         assert metadata[name]["progress_mode"] == "queries"
         assert metadata[name]["problem_type"] == "classification"
-        assert "untargeted" in metadata[name]["supported_target_strategies"]
         assert "max_queries" in metadata[name]["schema"]
+    for name in label_only:
+        # 仅标签攻击仅支持隐藏单标签（限 VOC）与隐藏全部标签
+        assert metadata[name]["supported_target_strategies"] == ["hide_single", "hide_all"]
+        assert metadata[name]["target_strategy_dataset_limits"]["hide_single"] == [
+            "voc2007",
+            "voc2012",
+        ]
+    for name in score_based:
+        assert "untargeted" in metadata[name]["supported_target_strategies"]
+        assert "hide_single" in metadata[name]["supported_target_strategies"]
+        assert "label_reduction" in metadata[name]["supported_target_strategies"]

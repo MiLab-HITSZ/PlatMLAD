@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 
 
 torch = pytest.importorskip("torch")
@@ -160,11 +160,158 @@ def test_apply_target_strategy_rejects_unimplemented_random_mode() -> None:
         model_name="dummy",
         dataset_name="dummy",
         attack_mode="targeted",
-        extra_params={"target_strategy": "single_hide_random"},
+        extra_params={"target_strategy": "single_add_random"},
     )
 
     with pytest.raises(ValidationError, match="暂未实现"):
         engine._apply_target_strategy(batch=batch, request=request)
+
+
+def test_apply_target_strategy_builds_hide_single_targets() -> None:
+    engine = AttackEngine(
+        model_provider=DummyModelProvider(),
+        dataset_provider=DummyDatasetProvider(),
+        reporter=MemoryReporter(),
+    )
+    batch = {"labels": torch.tensor([[1.0, 0.0, 1.0, 1.0]])}
+    request = AttackRequest(
+        attack_name="fgsm",
+        model_name="dummy",
+        dataset_name="dummy",
+        attack_mode="targeted",
+        seed=0,
+        extra_params={"target_strategy": "hide_single"},
+    )
+
+    moved = engine._apply_target_strategy(batch=batch, request=request)
+
+    target = moved["target_labels"]
+    assert target.shape == batch["labels"].shape
+    # 恰好隐藏一个正标签，其余标签保持不变
+    assert int((batch["labels"] - target).sum().item()) == 1
+    assert int(target.sum().item()) == 2
+
+
+def test_apply_target_strategy_hide_single_requires_two_positives() -> None:
+    engine = AttackEngine(
+        model_provider=DummyModelProvider(),
+        dataset_provider=DummyDatasetProvider(),
+        reporter=MemoryReporter(),
+    )
+    batch = {"labels": torch.tensor([[1.0, 0.0, 0.0]])}
+    request = AttackRequest(
+        attack_name="fgsm",
+        model_name="dummy",
+        dataset_name="dummy",
+        attack_mode="targeted",
+        extra_params={"target_strategy": "hide_single"},
+    )
+
+    with pytest.raises(ValidationError, match="两个正标签"):
+        engine._apply_target_strategy(batch=batch, request=request)
+
+
+def test_apply_target_strategy_builds_random_flip_targets() -> None:
+    engine = AttackEngine(
+        model_provider=DummyModelProvider(),
+        dataset_provider=DummyDatasetProvider(),
+        reporter=MemoryReporter(),
+    )
+    batch = {"labels": torch.tensor([[1.0, 0.0, 1.0, 0.0]])}
+    request = AttackRequest(
+        attack_name="fgsm",
+        model_name="dummy",
+        dataset_name="dummy",
+        attack_mode="targeted",
+        seed=0,
+        extra_params={"target_strategy": "random_flip"},
+    )
+
+    moved = engine._apply_target_strategy(batch=batch, request=request)
+
+    target = moved["target_labels"][0]
+    labels = batch["labels"][0]
+    assert int((target != labels).sum().item()) == 2
+    assert int(target.sum().item()) == int(labels.sum().item())
+
+
+def test_apply_target_strategy_builds_extreme_flip_targets() -> None:
+    engine = AttackEngine(
+        model_provider=DummyModelProvider(),
+        dataset_provider=DummyDatasetProvider(),
+        reporter=MemoryReporter(),
+    )
+    batch = {"labels": torch.tensor([[1.0, 0.0, 1.0]])}
+    request = AttackRequest(
+        attack_name="fgsm",
+        model_name="dummy",
+        dataset_name="dummy",
+        attack_mode="targeted",
+        extra_params={"target_strategy": "extreme_flip"},
+    )
+
+    moved = engine._apply_target_strategy(batch=batch, request=request)
+
+    assert moved["target_labels"].tolist() == [[0.0, 1.0, 0.0]]
+
+
+def test_apply_target_strategy_builds_label_reduction_targets() -> None:
+    engine = AttackEngine(
+        model_provider=DummyModelProvider(),
+        dataset_provider=DummyDatasetProvider(),
+        reporter=MemoryReporter(),
+    )
+    batch = {"labels": torch.tensor([[1.0, 0.0, 1.0]])}
+    request = AttackRequest(
+        attack_name="fgsm",
+        model_name="dummy",
+        dataset_name="dummy",
+        attack_mode="targeted",
+        extra_params={"target_strategy": "label_reduction", "target_label_index": 2},
+    )
+
+    moved = engine._apply_target_strategy(batch=batch, request=request)
+
+    assert moved["target_labels"].tolist() == [[1.0, 0.0, 0.0]]
+
+
+def test_apply_target_strategy_label_reduction_requires_label_present() -> None:
+    engine = AttackEngine(
+        model_provider=DummyModelProvider(),
+        dataset_provider=DummyDatasetProvider(),
+        reporter=MemoryReporter(),
+    )
+    batch = {"labels": torch.tensor([[1.0, 0.0, 1.0]])}
+    request = AttackRequest(
+        attack_name="fgsm",
+        model_name="dummy",
+        dataset_name="dummy",
+        attack_mode="targeted",
+        extra_params={"target_strategy": "label_reduction", "target_label_index": 1},
+    )
+
+    with pytest.raises(ValidationError, match="包含指定标签"):
+        engine._apply_target_strategy(batch=batch, request=request)
+
+
+def test_apply_target_strategy_builds_label_augmentation_targets() -> None:
+    engine = AttackEngine(
+        model_provider=DummyModelProvider(),
+        dataset_provider=DummyDatasetProvider(),
+        reporter=MemoryReporter(),
+    )
+    batch = {"labels": torch.tensor([[1.0, 0.0, 1.0]])}
+    request = AttackRequest(
+        attack_name="fgsm",
+        model_name="dummy",
+        dataset_name="dummy",
+        attack_mode="targeted",
+        extra_params={"target_strategy": "label_augmentation", "target_label_index": 1},
+    )
+
+    moved = engine._apply_target_strategy(batch=batch, request=request)
+
+    assert moved["target_labels"].tolist() == [[1.0, 1.0, 1.0]]
 
 
 def test_engine_raises_when_task_is_cancelled() -> None:
@@ -436,7 +583,7 @@ def test_black_box_reference_adapter_runs_minimal_cpu(
 def test_query_progress_resets_when_starting_next_batch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(reporter_module, "encode_image_tensor", lambda image: "stub")
 
-    def fake_geoda_attack(self, x_orig, target_label, clean_label=None):
+    def fake_geoda_attack(self, x_orig, target_label, clean_label=None, init_adv=None):
         del target_label, clean_label
         if self.progress_callback is not None:
             self.progress_callback(5, None)
@@ -484,7 +631,7 @@ def test_query_progress_reports_current_batch_loss_without_cross_batch_average(
     monkeypatch.setattr(reporter_module, "encode_image_tensor", lambda image: "stub")
     distances = iter([10.0, 20.0])
 
-    def fake_geoda_attack(self, x_orig, target_label, clean_label=None):
+    def fake_geoda_attack(self, x_orig, target_label, clean_label=None, init_adv=None):
         del target_label, clean_label
         current_distance = next(distances)
         if self.progress_callback is not None:
@@ -528,7 +675,7 @@ def test_query_attacks_report_cumulative_average_queries(monkeypatch: pytest.Mon
     monkeypatch.setattr(reporter_module, "encode_image_tensor", lambda image: "stub")
     queries_by_batch = iter([3, 9])
 
-    def fake_geoda_attack(self, x_orig, target_label, clean_label=None):
+    def fake_geoda_attack(self, x_orig, target_label, clean_label=None, init_adv=None):
         del self, target_label, clean_label
         return x_orig.detach().clone(), next(queries_by_batch)
 

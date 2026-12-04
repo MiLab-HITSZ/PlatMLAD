@@ -11,5 +11,6 @@ from adv_lib.library.attacks import (  # noqa: F401
     ml_jsma,
     ml_rank1,
     ml_rank2,
+    mla_lp,
     pgd,
 )

@@ -80,6 +80,7 @@ class AttackTaskPayload(BaseModel):
     dataset_name: str = "voc2012"
     attack_mode: str = "untargeted"
     target_strategy: str | None = None
+    target_label_index: int | None = Field(default=None, ge=0)
     norm: str = "L_inf"
     epsilon: float = 0.1
     step_size: float = 0.01
@@ -109,20 +110,30 @@ class AttackTaskPayload(BaseModel):
     init_attempts: int = Field(default=100, ge=1)
     tol: float = Field(default=0.01, ge=0)
     l2_threshold: float | None = Field(default=None, ge=0)
+    max_l2_success: float | None = Field(default=None, gt=0)
+    success_norm: str | None = None
+    success_norm_threshold: float | None = Field(default=None, gt=0)
     early_stop_threshold: float | None = Field(default=None, ge=0)
     init_num_evals: int = Field(default=100, ge=1)
-    max_num_evals: int = Field(default=1000, ge=1)
-    search_gamma: float = Field(default=1.0, ge=0)
+    max_num_evals: int = Field(default=10000, ge=1)
+    search_gamma: float | None = Field(default=None, ge=0)
     sub_dim: int = Field(default=75, ge=1)
     grad_estimator_batch_size: int = Field(default=40, ge=1)
     sigma: float = Field(default=0.0002, ge=0)
     mu: float = Field(default=0.6, ge=0)
     p_init: float = Field(default=0.05, ge=0)
-    max_changes: int = Field(default=3010, ge=1)
+    max_changes: int | None = Field(default=None, ge=1)
     simba_seed: int = Field(default=123, ge=0)
     zoo_finite_diff: float = Field(default=0.5, ge=0)
     zoo_query_batch_size: int = Field(default=8, ge=1)
-    low_dim_size: int = Field(default=224, ge=1)
+    low_dim_size: int | None = Field(default=None, ge=1)
+    spatial_factor: float | None = Field(default=None, gt=0)
+    lp_threshold_step: float | None = Field(default=None, ge=0)
+    lp_min_threshold: float | None = Field(default=None, ge=0)
+    lp_stall_iters: int | None = Field(default=None, ge=1)
+    lp_time_limit: float | None = Field(default=None, ge=0)
+    lp_box_bound: float | None = Field(default=None, gt=0)
+    init_max_queries: int | None = Field(default=None, ge=1)
     surfree_bs_gamma: float = Field(default=0.01, ge=0)
     surfree_bs_max_iteration: int = Field(default=10, ge=1)
     surfree_theta_max: float = Field(default=30.0, ge=0)
@@ -817,6 +828,26 @@ def _run_attack_task(task_id: str, payload: dict[str, Any]) -> None:
                 "sample_count": payload.get("sample_count"),
                 "dataset_split": payload.get("dataset_split"),
                 "target_strategy": payload.get("target_strategy"),
+                **(
+                    {"max_l2_success": float(payload["max_l2_success"])}
+                    if payload.get("max_l2_success") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"success_norm": str(payload["success_norm"])}
+                    if payload.get("success_norm") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"success_norm_threshold": float(payload["success_norm_threshold"])}
+                    if payload.get("success_norm_threshold") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"target_label_index": int(payload["target_label_index"])}
+                    if payload.get("target_label_index") not in (None, "")
+                    else {}
+                ),
                 "binary_search_steps": int(payload.get("binary_search_steps", 10)),
                 "learning_rate": float(payload.get("learning_rate", 0.01)),
                 "initial_const": float(payload.get("initial_const", 1e5)),
@@ -835,18 +866,65 @@ def _run_attack_task(task_id: str, payload: dict[str, Any]) -> None:
                     else float(payload.get("early_stop_threshold"))
                 ),
                 "init_num_evals": int(payload.get("init_num_evals", 100)),
-                "max_num_evals": int(payload.get("max_num_evals", 1000)),
-                "search_gamma": float(payload.get("search_gamma", 1.0)),
+                "max_num_evals": int(payload.get("max_num_evals", 10000)),
+                **(
+                    {"search_gamma": float(payload["search_gamma"])}
+                    if payload.get("search_gamma") not in (None, "")
+                    else {}
+                ),
                 "sub_dim": int(payload.get("sub_dim", 75)),
                 "grad_estimator_batch_size": int(payload.get("grad_estimator_batch_size", 40)),
                 "sigma": float(payload.get("sigma", 0.0002)),
                 "mu": float(payload.get("mu", 0.6)),
                 "p_init": float(payload.get("p_init", 0.05)),
-                "max_changes": int(payload.get("max_changes", 3010)),
+                **(
+                    {"max_changes": int(payload["max_changes"])}
+                    if payload.get("max_changes") not in (None, "")
+                    else {}
+                ),
                 "simba_seed": int(payload.get("simba_seed", 123)),
                 "zoo_finite_diff": float(payload.get("zoo_finite_diff", 0.5)),
                 "zoo_query_batch_size": int(payload.get("zoo_query_batch_size", 8)),
-                "low_dim_size": int(payload.get("low_dim_size", 224)),
+                **(
+                    {"low_dim_size": int(payload["low_dim_size"])}
+                    if payload.get("low_dim_size") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"spatial_factor": float(payload["spatial_factor"])}
+                    if payload.get("spatial_factor") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"lp_threshold_step": float(payload["lp_threshold_step"])}
+                    if payload.get("lp_threshold_step") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"lp_min_threshold": float(payload["lp_min_threshold"])}
+                    if payload.get("lp_min_threshold") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"lp_stall_iters": int(payload["lp_stall_iters"])}
+                    if payload.get("lp_stall_iters") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"lp_time_limit": float(payload["lp_time_limit"])}
+                    if payload.get("lp_time_limit") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"lp_box_bound": float(payload["lp_box_bound"])}
+                    if payload.get("lp_box_bound") not in (None, "")
+                    else {}
+                ),
+                **(
+                    {"init_max_queries": int(payload["init_max_queries"])}
+                    if payload.get("init_max_queries") not in (None, "")
+                    else {}
+                ),
                 "surfree_bs_gamma": float(payload.get("surfree_bs_gamma", 0.01)),
                 "surfree_bs_max_iteration": int(payload.get("surfree_bs_max_iteration", 10)),
                 "surfree_theta_max": float(payload.get("surfree_theta_max", 30.0)),

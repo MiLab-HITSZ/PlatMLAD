@@ -82,7 +82,7 @@ def test_hsja_binary_search_verifies_any_clean_label_change() -> None:
     assert is_adv.tolist() == [True]
 
 
-def test_hsja_binary_search_reports_projected_distance() -> None:
+def test_hsja_binary_search_reports_pre_projection_distance() -> None:
     model = _MeanFlipModel()
     original = np.zeros((1, 1, 1), dtype=np.float32)
     params = {
@@ -105,8 +105,9 @@ def test_hsja_binary_search_reports_projected_distance() -> None:
     )
 
     assert is_adv.tolist() == [True]
-    assert dist == pytest.approx(float(np.linalg.norm(original - out_image)))
-    assert dist < 1.0
+    # 官方 HSJA：返回投影前扰动距离（dists_post_update），供下一步 delta 选择
+    assert dist == pytest.approx(1.0)
+    assert float(np.linalg.norm(original - out_image)) < 1.0
 
 
 def test_hsja_linf_constraint_does_not_use_l2_early_stop_threshold() -> None:
@@ -418,7 +419,7 @@ def test_surfree_init_success_uses_current_sample_label() -> None:
     assert attacker._is_success(sample, sample_indices=[1]).item()
 
 
-def test_qeba_stepsize_search_keeps_reference_retry_limit() -> None:
+def test_qeba_stepsize_search_stops_at_query_budget() -> None:
     params = {
         "clip_min": 0.0,
         "clip_max": 1.0,
@@ -426,9 +427,11 @@ def test_qeba_stepsize_search_keeps_reference_retry_limit() -> None:
         "target_label": None,
         "zero_label": np.array([[0, 0]]),
         "clean_label": np.array([[1, 0]]),
+        "query_counter": [0],
+        "max_queries": 5,
     }
 
-    _, queries = _qeba_geometric_progression_for_stepsize(
+    epsilon, queries = _qeba_geometric_progression_for_stepsize(
         x=np.zeros((1, 1, 1), dtype=np.float32),
         update=np.ones((1, 1, 1), dtype=np.float32),
         dist=1.0,
@@ -437,4 +440,7 @@ def test_qeba_stepsize_search_keeps_reference_retry_limit() -> None:
         device=torch.device("cpu"),
     )
 
-    assert queries == 21
+    # 参考实现无固定重试上限：查询预算耗尽时返回 epsilon=0 保持当前对抗点
+    assert epsilon == 0.0
+    assert queries == 5
+    assert params["query_counter"][0] == 5

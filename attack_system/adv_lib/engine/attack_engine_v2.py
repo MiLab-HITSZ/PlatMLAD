@@ -11,8 +11,15 @@ from typing import Any
 import torch
 
 from adv_lib.core.constants import (
+    DEFAULT_AUGMENTATION_LABEL_INDEX,
+    DEFAULT_REDUCTION_LABEL_INDEX,
     TARGETED,
+    TARGET_STRATEGY_EXTREME_FLIP,
     TARGET_STRATEGY_HIDE_ALL,
+    TARGET_STRATEGY_HIDE_SINGLE,
+    TARGET_STRATEGY_LABEL_AUGMENTATION,
+    TARGET_STRATEGY_LABEL_REDUCTION,
+    TARGET_STRATEGY_RANDOM_FLIP,
     TARGET_STRATEGY_SHOW_ALL,
     TARGET_STRATEGY_SINGLE_ADD_RANDOM,
     TARGET_STRATEGY_SINGLE_HIDE_RANDOM,
@@ -279,12 +286,34 @@ class AttackEngine:
             )
             if distance_success_mask is not None:
                 success_mask = success_mask & distance_success_mask
+
+            perturbation_norms = compute_perturbation_norms(inputs, adv_examples)
+            # 成功判定的范数约束：可自选范数类型与阈值；默认无约束。
+            # 兼容旧参数 max_l2_success（等价于 success_norm="L2"）。
+            success_norm = str(request.extra_params.get("success_norm") or "").strip()
+            success_threshold = request.extra_params.get("success_norm_threshold")
+            if success_threshold in (None, ""):
+                legacy_l2 = request.extra_params.get("max_l2_success")
+                if legacy_l2 not in (None, ""):
+                    success_norm = success_norm or "L2"
+                    success_threshold = legacy_l2
+            if success_norm and success_threshold not in (None, ""):
+                norm_key_map = {"L_inf": "linf", "L2": "l2", "L1": "l1", "L0": "l0"}
+                norm_key = norm_key_map.get(success_norm)
+                if norm_key is None:
+                    raise ValidationError(
+                        f"成功判定约束不支持的范数类型：'{success_norm}'（可选 L_inf/L2/L1/L0）。"
+                    )
+                norm_values = torch.as_tensor(
+                    [float(value) for value in perturbation_norms[norm_key]],
+                    device=success_mask.device,
+                )
+                success_mask = success_mask & (norm_values <= float(success_threshold))
             batch_success_count = int(success_mask.sum().item())
             cumulative_successes += batch_success_count
             processed_images += batch_size
             processed_batches = batch_index
 
-            perturbation_norms = compute_perturbation_norms(inputs, adv_examples)
             all_linf.extend(float(value) for value in perturbation_norms["linf"])
             all_l2.extend(float(value) for value in perturbation_norms["l2"])
             all_l1.extend(float(value) for value in perturbation_norms["l1"])
@@ -345,6 +374,12 @@ class AttackEngine:
 
             global_success_rate = cumulative_successes / processed_images
             self.reporter.log_metric("global_success_rate", global_success_rate, step=batch_index)
+            if all_l2:
+                self.reporter.log_metric(
+                    "global_l2_mean",
+                    sum(all_l2) / len(all_l2),
+                    step=batch_index,
+                )
             self.reporter.log_metric("processed_image_count", processed_images, step=batch_index)
             self.reporter.log_metric("processed_batch_count", processed_batches, step=batch_index)
             self.reporter.log_metric("selected_image_count", selected_image_count, step=batch_index)
@@ -395,6 +430,15 @@ class AttackEngine:
 
         self.reporter.set_metric("success_rate", overall_success_rate)
         self.reporter.set_metric("time_cost", total_elapsed)
+        max_l2_success_final = request.extra_params.get("max_l2_success")
+        success_norm_final = str(request.extra_params.get("success_norm") or "").strip()
+        success_threshold_final = request.extra_params.get("success_norm_threshold")
+        if success_threshold_final in (None, "") and max_l2_success_final not in (None, ""):
+            success_norm_final = success_norm_final or "L2"
+            success_threshold_final = max_l2_success_final
+        if success_norm_final and success_threshold_final not in (None, ""):
+            self.reporter.set_metric("success_norm_threshold", float(success_threshold_final))
+            self.reporter.set_metric("success_norm_name", success_norm_final)
         if linf_mean is not None:
             self.reporter.set_metric("linf_mean", linf_mean)
             self.reporter.set_metric("l2_mean", l2_mean)
@@ -671,9 +715,115 @@ class AttackEngine:
         if strategy == TARGET_STRATEGY_SHOW_ALL:
             batch["target_labels"] = torch.ones_like(labels, dtype=torch.float32, device=labels.device)
             return batch
-        if strategy in {TARGET_STRATEGY_SINGLE_HIDE_RANDOM, TARGET_STRATEGY_SINGLE_ADD_RANDOM}:
+        if strategy in {TARGET_STRATEGY_HIDE_SINGLE, TARGET_STRATEGY_SINGLE_HIDE_RANDOM}:
+            batch["target_labels"] = self._build_hide_single_targets(labels=labels, request=request)
+            return batch
+        if strategy == TARGET_STRATEGY_RANDOM_FLIP:
+            batch["target_labels"] = self._build_random_flip_targets(labels=labels, request=request)
+            return batch
+        if strategy == TARGET_STRATEGY_EXTREME_FLIP:
+            batch["target_labels"] = (1.0 - labels).to(dtype=torch.float32)
+            return batch
+        if strategy == TARGET_STRATEGY_LABEL_REDUCTION:
+            batch["target_labels"] = self._build_fixed_label_targets(
+                labels=labels,
+                request=request,
+                default_index=DEFAULT_REDUCTION_LABEL_INDEX,
+                hide=True,
+            )
+            return batch
+        if strategy == TARGET_STRATEGY_LABEL_AUGMENTATION:
+            batch["target_labels"] = self._build_fixed_label_targets(
+                labels=labels,
+                request=request,
+                default_index=DEFAULT_AUGMENTATION_LABEL_INDEX,
+                hide=False,
+            )
+            return batch
+        if strategy == TARGET_STRATEGY_SINGLE_ADD_RANDOM:
             raise ValidationError(f"目标攻击策略 '{strategy}' 暂未实现。")
         raise ValidationError(f"不支持的目标攻击策略：'{strategy}'。")
+
+    @staticmethod
+    def _strategy_generator(request: AttackRequest, *, batch_offset: int = 0) -> torch.Generator | None:
+        if request.seed is None:
+            return None
+        return torch.Generator().manual_seed(int(request.seed) + batch_offset)
+
+    def _build_hide_single_targets(
+        self,
+        *,
+        labels: torch.Tensor,
+        request: AttackRequest,
+    ) -> torch.Tensor:
+        """隐藏单标签：随机隐藏一个正标签（要求样本至少包含两个正标签）。"""
+
+        target = labels.clone().to(dtype=torch.float32)
+        generator = self._strategy_generator(request)
+        for index in range(target.shape[0]):
+            positives = torch.nonzero(labels[index] > 0.5, as_tuple=False).flatten()
+            if positives.numel() < 2:
+                raise ValidationError(
+                    "隐藏单标签攻击要求样本至少包含两个正标签，"
+                    f"当前样本（批次内第 {index + 1} 张）只有 {int(positives.numel())} 个正标签。"
+                )
+            choice = int(torch.randint(positives.numel(), (1,), generator=generator).item())
+            target[index, int(positives[choice].item())] = 0.0
+        return target
+
+    def _build_random_flip_targets(
+        self,
+        *,
+        labels: torch.Tensor,
+        request: AttackRequest,
+    ) -> torch.Tensor:
+        """随机翻转：随机将一个正标签置 0、一个负标签置 1。"""
+
+        target = labels.clone().to(dtype=torch.float32)
+        generator = self._strategy_generator(request)
+        for index in range(target.shape[0]):
+            positives = torch.nonzero(labels[index] > 0.5, as_tuple=False).flatten()
+            negatives = torch.nonzero(labels[index] <= 0.5, as_tuple=False).flatten()
+            if positives.numel() < 1 or negatives.numel() < 1:
+                raise ValidationError(
+                    "随机翻转攻击要求样本同时包含正标签和负标签，"
+                    f"当前样本（批次内第 {index + 1} 张）不满足条件。"
+                )
+            pos_choice = int(torch.randint(positives.numel(), (1,), generator=generator).item())
+            neg_choice = int(torch.randint(negatives.numel(), (1,), generator=generator).item())
+            target[index, int(positives[pos_choice].item())] = 0.0
+            target[index, int(negatives[neg_choice].item())] = 1.0
+        return target
+
+    def _build_fixed_label_targets(
+        self,
+        *,
+        labels: torch.Tensor,
+        request: AttackRequest,
+        default_index: int,
+        hide: bool,
+    ) -> torch.Tensor:
+        """类别减少/增加：对所有样本隐藏/增强同一个预先指定的标签。"""
+
+        num_classes = int(labels.shape[1])
+        raw_index = request.extra_params.get("target_label_index")
+        label_index = default_index if raw_index in (None, "") else int(raw_index)
+        if not 0 <= label_index < num_classes:
+            raise ValidationError(
+                f"指定的目标标签索引 {label_index} 超出范围（数据集共 {num_classes} 类）。"
+            )
+        column = labels[:, label_index]
+        if hide and not bool((column > 0.5).all()):
+            raise ValidationError(
+                f"类别减少攻击要求所有样本本身包含指定标签 {label_index}，当前批次存在不含该标签的样本。"
+            )
+        if not hide and not bool((column <= 0.5).all()):
+            raise ValidationError(
+                f"类别增加攻击要求所有样本本身不包含指定标签 {label_index}，当前批次存在已含该标签的样本。"
+            )
+        target = labels.clone().to(dtype=torch.float32)
+        target[:, label_index] = 0.0 if hide else 1.0
+        return target
 
     @staticmethod
     def _move_batch_to_device(

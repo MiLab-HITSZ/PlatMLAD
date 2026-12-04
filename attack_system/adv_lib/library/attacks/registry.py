@@ -32,6 +32,7 @@ ATTACK_LABELS = {
     "mlae_zoo": "ML-ZOO",
     "qeba": "ML-QEBA",
     "surfree": "ML-SurFree",
+    "mla_lp": "MLA-LP",
 }
 
 ATTACK_PROBLEM_TYPES = {
@@ -39,7 +40,15 @@ ATTACK_PROBLEM_TYPES = {
     "ml_rank2": "ranking",
 }
 
-IMPLEMENTED_TARGET_STRATEGIES = ["hide_all", "show_all"]
+IMPLEMENTED_TARGET_STRATEGIES = [
+    "hide_single",
+    "hide_all",
+    "random_flip",
+    "extreme_flip",
+    "label_reduction",
+    "label_augmentation",
+    "show_all",
+]
 
 
 def register_attack(name: str | None = None) -> Callable[[type[AttackType]], type[AttackType]]:
@@ -113,6 +122,9 @@ def get_attacks_metadata() -> list[dict[str, Any]]:
                 "supported_norms": list(getattr(cls, "supported_norms", [])),
                 "supported_attack_modes": list(getattr(cls, "supported_attack_modes", [])),
                 "supported_target_strategies": _resolve_supported_target_strategies(cls),
+                "target_strategy_dataset_limits": dict(
+                    getattr(cls, "target_strategy_dataset_limits", {}) or {}
+                ),
                 "schema": schema,
             }
         )
@@ -124,6 +136,9 @@ def get_attacks_metadata() -> list[dict[str, Any]]:
 def _resolve_supported_target_strategies(cls: type["BaseAttack"]) -> list[str]:
     """Return implemented target-strategy values supported by an attack."""
 
+    explicit = getattr(cls, "supported_target_strategies", None)
+    if explicit is not None:
+        return list(explicit)
     supported_modes = set(getattr(cls, "supported_attack_modes", []))
     strategies: list[str] = []
     if UNTARGETED in supported_modes:

@@ -21,14 +21,18 @@ from adv_lib.library.attacks.black_box_decision import (
     _hsja_binary_search_batch,
     _hsja_clip_image,
     _hsja_compute_distance,
+    _hsja_compute_l2_distance,
     _hsja_decision_function,
     _hsja_initialize,
     _hsja_select_delta,
     _hsja_should_stop_for_distance,
     _int_param,
     _resolve_early_stop_threshold,
+    _validate_label_only_strategy,
 )
 from adv_lib.library.attacks.registry import register_attack
+from adv_lib.library.attacks.yolo_init import HIDE_SINGLE_DATASETS, resolve_initial_adversarial
+from adv_lib.library.datasets.voc_adapter import OBJECT_CATEGORIES
 from adv_lib.schemas.attack_request import AttackRequest
 
 
@@ -135,7 +139,7 @@ def _simba_single(
     clean_label: np.ndarray,
     max_queries: int,
     epsilon: float,
-    max_changes: int,
+    max_changes: int | None = None,
     seed: int,
     cancel_callback: Callable[[], None] | None = None,
     progress_callback: Callable[[int, float | None], None] | None = None,
@@ -151,8 +155,6 @@ def _simba_single(
         evaluation_num = 1
         report_interval = max(int(max_queries) // 100, 1)
         last_reported_query = -1
-        old_loss = 10.0
-        stale_checks = 0
         changed = 0
         best_adv: torch.Tensor | None = None
         best_distance = float("inf")
@@ -185,7 +187,11 @@ def _simba_single(
 
         for iteration in range(min(max_queries, n_dims)):
             _raise_if_cancelled(cancel_callback)
-            if evaluation_num > max_queries or changed > max_changes or last_loss <= 0.0:
+            if (
+                evaluation_num > max_queries
+                or last_loss <= 0.0
+                or (max_changes is not None and changed > max_changes)
+            ):
                 report_progress(force=True)
                 return (best_adv if best_adv is not None else x).squeeze(0), evaluation_num
 
@@ -215,16 +221,6 @@ def _simba_single(
                     remember_if_adversarial(x, last_loss)
                 report_progress()
 
-            if iteration % 200 == 0:
-                if last_loss < old_loss:
-                    old_loss = last_loss
-                    stale_checks = 0
-                else:
-                    stale_checks += 1
-                if stale_checks > 1:
-                    report_progress(force=True)
-                    return (best_adv if best_adv is not None else x).squeeze(0), evaluation_num
-
         report_progress(force=True)
         return (best_adv if best_adv is not None else x).squeeze(0), evaluation_num
 
@@ -242,7 +238,7 @@ def _square_attack_linf(
     progress_callback: Callable[[int, float | None], None] | None = None,
 ) -> tuple[torch.Tensor, int]:
     _raise_if_cancelled(cancel_callback)
-    np.random.seed(1000000)
+    np.random.seed(123)
     device = image.device
     dtype = image.dtype
     x = image.detach().cpu().numpy()
@@ -345,7 +341,7 @@ def _square_attack_linf(
             report_progress(selected, force=True)
             return torch.as_tensor(selected[0], device=device, dtype=dtype), evaluation_num
 
-        improved = loss < loss_min_curr
+        improved = loss <= loss_min_curr
         if bool(improved[0]):
             loss_min = loss
             x_best = x_new
@@ -545,8 +541,11 @@ def _qeba_approximate_gradient(
     _raise_if_cancelled(params.get("cancel_callback"))
     clip_max, clip_min = params["clip_max"], params["clip_min"]
     if params["constraint"] == "l2":
-        rv_low = np.random.randn(num_evals, *params["shape_low"])
-        rv_ten = torch.tensor(np.transpose(rv_low, (0, 3, 1, 2)), dtype=torch.float32)
+        # Official QEBA-S spatial basis: per-channel low-resolution Gaussian
+        # grid (H/factor, W/factor) upsampled bilinearly (align_corners=True).
+        low_h, low_w = params["shape_low"]
+        rv_low = np.random.randn(num_evals, params["shape"][2], low_h, low_w).astype(np.float32)
+        rv_ten = torch.from_numpy(rv_low)
         rv_ten = F.interpolate(
             rv_ten,
             size=[params["shape"][0], params["shape"][1]],
@@ -586,6 +585,8 @@ def _qeba_geometric_progression_for_stepsize(
     device: torch.device,
 ) -> tuple[float, int]:
     _raise_if_cancelled(params.get("cancel_callback"))
+    if not np.all(np.isfinite(update)):
+        return 0.0, 0
     epsilon = dist / np.sqrt(params["cur_iter"])
     num_queries = 0
 
@@ -597,8 +598,9 @@ def _qeba_geometric_progression_for_stepsize(
         _raise_if_cancelled(params.get("cancel_callback"))
         epsilon /= 2.0
         num_queries += 1
-        if num_queries > 20:
-            break
+        query_counter = params.get("query_counter")
+        if query_counter is not None and query_counter[0] >= params.get("max_queries", 0):
+            return 0.0, num_queries
     return epsilon, num_queries
 
 
@@ -618,24 +620,32 @@ def _qeba_multilabel_adapted(
     init_num_evals: int,
     max_queries: int,
     early_stop_threshold: float | None,
-    low_dim_size: int,
+    spatial_factor: float | None = None,
+    low_dim_size: int | None = None,
+    target_image: np.ndarray | None = None,
     cancel_callback: Callable[[], None] | None = None,
+    progress_callback: Callable[[int, float | None], None] | None = None,
 ) -> tuple[np.ndarray, int]:
     _raise_if_cancelled(cancel_callback)
     sample_tensor = torch.tensor(np.transpose(sample, (2, 0, 1)), device=device).unsqueeze(0).float()
     model_output = model(sample_tensor)
     zero_label = np.asarray(((model_output > 0.5) + 0).detach().cpu()) * 0
-    low_h = max(1, min(int(low_dim_size), sample.shape[0]))
-    low_w = max(1, min(int(low_dim_size), sample.shape[1]))
+    if spatial_factor is not None and float(spatial_factor) > 0:
+        low_h = max(1, int(round(sample.shape[0] / float(spatial_factor))))
+        low_w = max(1, int(round(sample.shape[1] / float(spatial_factor))))
+    else:
+        legacy = int(low_dim_size) if low_dim_size else 224
+        low_h = max(1, min(legacy, sample.shape[0]))
+        low_w = max(1, min(legacy, sample.shape[1]))
     params = {
         "clip_max": clip_max,
         "clip_min": clip_min,
         "shape": sample.shape,
-        "shape_low": (low_h, low_w, sample.shape[2]),
+        "shape_low": (low_h, low_w),
         "zero_label": zero_label,
         "clean_label": clean_label,
         "target_label": target_label,
-        "target_image": None,
+        "target_image": target_image,
         "constraint": constraint,
         "num_iterations": num_iterations,
         "gamma": gamma,
@@ -645,10 +655,13 @@ def _qeba_multilabel_adapted(
         "init_num_evals": init_num_evals,
         "max_queries": max_queries,
         "cancel_callback": cancel_callback,
+        "query_counter": [1],
     }
-    params["theta"] = params["gamma"] / np.sqrt(params["d"]) if constraint == "l2" else params["gamma"] / (params["d"] ** 2)
+    params["theta"] = params["gamma"] / np.sqrt(params["d"]) if constraint == "l2" else params["gamma"] / params["d"]
 
-    total_queries = 0
+    def total_queries() -> int:
+        return int(params["query_counter"][0])
+
     best_perturbed: np.ndarray | None = None
     best_dist = float("inf")
 
@@ -663,35 +676,40 @@ def _qeba_multilabel_adapted(
     def best_or(candidate: np.ndarray) -> np.ndarray:
         return best_perturbed if best_perturbed is not None else candidate
 
-    perturbed, queries_init = _hsja_initialize(model=model, sample=sample, params=params, device=device)
-    total_queries += queries_init
-    if total_queries >= params["max_queries"]:
-        return best_or(perturbed), total_queries
+    def report_progress(current: np.ndarray | None) -> None:
+        if progress_callback is None:
+            return
+        distance = _hsja_compute_l2_distance(sample, current) if current is not None else None
+        progress_callback(min(max(total_queries(), 0), int(params["max_queries"])), distance)
 
-    perturbed_new, dist_post_update, queries_bs, is_adv = _hsja_binary_search_batch(
+    perturbed, queries_init, init_found = _hsja_initialize(model=model, sample=sample, params=params, device=device)
+    if not init_found:
+        report_progress(None)
+        return sample.copy(), total_queries()
+    if total_queries() >= params["max_queries"]:
+        return best_or(perturbed), total_queries()
+
+    perturbed, dist_post_update, queries_bs, is_adv = _hsja_binary_search_batch(
         original_image=sample,
         perturbed_images=np.expand_dims(perturbed, 0),
         model=model,
         params=params,
         device=device,
     )
-    total_queries += queries_bs
     if not _as_bool(is_adv):
-        return best_or(perturbed), total_queries
+        return best_or(perturbed), total_queries()
 
-    perturbed = perturbed_new
     dist = remember_adversarial(perturbed)
+    report_progress(perturbed)
     if _hsja_should_stop_for_distance(best_dist, early_stop_threshold):
-        return best_or(perturbed), total_queries
-    if total_queries >= params["max_queries"]:
-        return best_or(perturbed), total_queries
-    no_improve_count = 0
-    flag = 0
+        return best_or(perturbed), total_queries()
+    if total_queries() >= params["max_queries"]:
+        return best_or(perturbed), total_queries()
 
     with torch.no_grad():
         for iteration in range(params["num_iterations"]):
             _raise_if_cancelled(cancel_callback)
-            if total_queries >= params["max_queries"]:
+            if total_queries() >= params["max_queries"]:
                 break
             params["cur_iter"] = iteration + 1
             delta = _hsja_select_delta(params, dist_post_update)
@@ -705,7 +723,7 @@ def _qeba_multilabel_adapted(
                 params=params,
                 device=device,
             )
-            total_queries += params["init_num_evals"]
+            report_progress(perturbed)
             update = np.sign(gradf) if params["constraint"] == "linf" else gradf
             epsilon, queries_step = _qeba_geometric_progression_for_stepsize(
                 x=perturbed,
@@ -723,28 +741,17 @@ def _qeba_multilabel_adapted(
                 params=params,
                 device=device,
             )
-            total_queries += queries_step + queries_bs
             if not _as_bool(is_adv):
-                return best_or(perturbed), total_queries
+                return best_or(perturbed), total_queries()
             perturbed = perturbed_new
+            report_progress(perturbed)
 
-            new_dist = _hsja_compute_distance(perturbed, sample, constraint)
-            remember_adversarial(perturbed)
-            if new_dist > dist:
-                no_improve_count += 1
-                if flag == 0:
-                    flag = 1
-            else:
-                no_improve_count = 0
-                flag = 0
-            if no_improve_count > 5:
-                break
-            dist = new_dist
+            dist = remember_adversarial(perturbed)
             if _hsja_should_stop_for_distance(best_dist, early_stop_threshold):
-                return best_or(perturbed), total_queries
-            if total_queries >= params["max_queries"]:
+                return best_or(perturbed), total_queries()
+            if total_queries() >= params["max_queries"]:
                 break
-    return best_or(perturbed), total_queries
+    return best_or(perturbed), total_queries()
 
 
 def _atleast_kdim(x: torch.Tensor, k: int) -> torch.Tensor:
@@ -757,22 +764,103 @@ def _surfree_distance(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     return (a - b).flatten(1).norm(dim=1)
 
 
+_SURFREE_DCT_MAT_CACHE: dict[tuple[int, str, str], torch.Tensor] = {}
+
+
+def _surfree_dct_matrix(n: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+    """Orthonormal DCT-II matrix (n x n); matmul equals scipy dct norm='ortho'."""
+    key = (n, str(device), str(dtype))
+    matrix = _SURFREE_DCT_MAT_CACHE.get(key)
+    if matrix is None:
+        k = torch.arange(n, dtype=torch.float64, device=device)[:, None]
+        pos = torch.arange(n, dtype=torch.float64, device=device)[None, :]
+        matrix = torch.cos(np.pi / n * (pos + 0.5) * k)
+        matrix[0, :] *= np.sqrt(1.0 / n)
+        matrix[1:, :] *= np.sqrt(2.0 / n)
+        matrix = matrix.to(dtype).contiguous()
+        _SURFREE_DCT_MAT_CACHE[key] = matrix
+    return matrix
+
+
+def _surfree_dct(x: torch.Tensor) -> torch.Tensor:
+    n = x.shape[-1]
+    return torch.matmul(x, _surfree_dct_matrix(n, x.device, torch.float32).t())
+
+
+def _surfree_idct(x: torch.Tensor) -> torch.Tensor:
+    n = x.shape[-1]
+    return torch.matmul(x, _surfree_dct_matrix(n, x.device, torch.float32))
+
+
+def _surfree_dct_2d(x: torch.Tensor) -> torch.Tensor:
+    x1 = _surfree_dct(x)
+    x2 = _surfree_dct(x1.transpose(-1, -2))
+    return x2.transpose(-1, -2)
+
+
+def _surfree_idct_2d(x: torch.Tensor) -> torch.Tensor:
+    x1 = _surfree_idct(x)
+    x2 = _surfree_idct(x1.transpose(-1, -2))
+    return x2.transpose(-1, -2)
+
+
+def _surfree_zig_zag_mask(frequence_range: tuple[float, float], x: torch.Tensor) -> torch.Tensor:
+    """Zig-zag frequency mask keeping the [low, high) band (official SurFree)."""
+    mask_side = x.shape[-2:]
+    total_component = mask_side[0] * mask_side[1]
+    n_coeff_kept = int(total_component * min(1, frequence_range[1]))
+    n_coeff_to_start = int(total_component * max(0, frequence_range[0]))
+    mask_shape = (x.shape[0], x.shape[1], mask_side[0], mask_side[1])
+    mask = torch.zeros(mask_shape)
+    s = 0
+    while n_coeff_kept > 0:
+        for i in range(min(s + 1, mask_shape[2])):
+            for j in range(min(s + 1, mask_shape[3])):
+                if i + j == s:
+                    if n_coeff_to_start > 0:
+                        n_coeff_to_start -= 1
+                        continue
+                    if s % 2:
+                        mask[:, :, i, j] = 1
+                    else:
+                        mask[:, :, j, i] = 1
+                    n_coeff_kept -= 1
+                    if n_coeff_kept == 0:
+                        return mask
+        s += 1
+    return mask
+
+
 class _SurFreeBasis:
-    def __init__(self, originals: torch.Tensor, random_noise: str = "normal", basis_type: str = "dct", beta: float = 1e-3) -> None:
+    """Direction basis for SurFree: official DCT basis by default, random as option."""
+
+    def __init__(
+        self,
+        originals: torch.Tensor,
+        random_noise: str = "normal",
+        basis_type: str = "dct",
+        beta: float = 0.0,
+        frequence_range: tuple[float, float] = (0.0, 0.5),
+    ) -> None:
         self.x = originals
         self.random_noise = random_noise
         self.basis_type = basis_type
         self.beta = beta
+        if basis_type == "dct":
+            mask = _surfree_zig_zag_mask(frequence_range, self.x).to(self.x.device)
+            self.dcts = torch.tanh(_surfree_dct_2d(self.x) * mask)
 
     def get_vector(self, ortho_with: dict[int, torch.Tensor], indexes: list[int]) -> torch.Tensor:
         vectors = torch.zeros_like(self.x)
         for index in indexes:
-            if self.random_noise == "uniform":
+            if self.basis_type == "dct":
+                probs = torch.empty_like(self.x[index]).uniform_(0, 3).long() - 1
+                vector = _surfree_idct_2d(self.dcts[index] * probs)
+                vector = vector + torch.randn_like(self.x[index]) * self.beta
+            elif self.random_noise == "uniform":
                 vector = torch.empty_like(self.x[index]).uniform_(0, 1)
             else:
                 vector = torch.randn_like(self.x[index])
-            if self.basis_type == "dct":
-                vector = vector * self.beta
             if index in ortho_with:
                 vector = self._gram_schmidt(vector, ortho_with[index])
             norm = vector.flatten().norm().clamp_min(1e-12)
@@ -830,6 +918,7 @@ class _SurFreeMultiLabelAdapted:
         original: torch.Tensor,
         target_label: torch.Tensor | None,
         clean_label: torch.Tensor,
+        starting_points: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, list[int]]:
         self._raise_if_cancelled()
         self.model = model
@@ -839,7 +928,10 @@ class _SurFreeMultiLabelAdapted:
         self.nqueries = torch.zeros(len(original), device=original.device)
         self.images_finished = torch.zeros(len(original), dtype=torch.bool, device=original.device)
         self.theta_max = torch.ones(len(original), device=original.device) * self.theta_max_value
-        self.best_advs = self._get_init_with_noise()
+        if starting_points is None:
+            self.best_advs = self._get_init_with_noise()
+        else:
+            self.best_advs = starting_points.to(device=original.device, dtype=original.dtype)
         already_adv = self._is_success(original)
         self.images_finished = already_adv
         self.best_advs = torch.where(_atleast_kdim(self.images_finished, len(original.shape)), original, self.best_advs)
@@ -853,7 +945,6 @@ class _SurFreeMultiLabelAdapted:
 
         for _ in range(self.steps):
             self._raise_if_cancelled()
-            active_before_step = self.images_finished.clone()
             candidates = self._get_candidates().transpose(1, 0)
             best_candidates = torch.zeros_like(self.best_advs)
             for index, x_orig in enumerate(self.x):
@@ -863,7 +954,7 @@ class _SurFreeMultiLabelAdapted:
                 best_candidates[index] = candidates[index][best_index]
             improved = _surfree_distance(best_candidates, self.x) < _surfree_distance(self.best_advs, self.x)
             self.best_advs = torch.where(
-                _atleast_kdim(improved * active_before_step.logical_not(), len(best_candidates.shape)),
+                _atleast_kdim(improved * self.images_finished.logical_not(), len(best_candidates.shape)),
                 best_candidates,
                 self.best_advs,
             )
@@ -1204,13 +1295,11 @@ class MLAESBAAttack(_PerSampleAdditionalBlackBoxAttack):
     parameter_schema: dict[str, Any] = {
         "epsilon": {"type": "float", "default": 0.3, "min": 0},
         "max_queries": {"type": "int", "default": 10000, "min": 1},
-        "max_changes": {"type": "int", "default": 3010, "min": 1},
         "simba_seed": {"type": "int", "default": 123, "min": 0},
     }
 
     def validate_params(self, request: AttackRequest) -> None:
         super().validate_params(request)
-        _int_param(request, "max_changes", 3010, 1)
         _int_param(request, "simba_seed", 123, 0)
 
     def _run_one(
@@ -1223,6 +1312,7 @@ class MLAESBAAttack(_PerSampleAdditionalBlackBoxAttack):
         clean_label: np.ndarray,
         progress_callback: Callable[[int, float | None], None] | None = None,
     ) -> tuple[torch.Tensor, int]:
+        raw_max_changes = request.extra_params.get("max_changes")
         return _simba_single(
             model=model,
             image=original,
@@ -1230,7 +1320,7 @@ class MLAESBAAttack(_PerSampleAdditionalBlackBoxAttack):
             clean_label=clean_label,
             max_queries=_int_param(request, "max_queries", 10000, 1),
             epsilon=float(request.epsilon),
-            max_changes=_int_param(request, "max_changes", 3010, 1),
+            max_changes=None if raw_max_changes in (None, "") else int(raw_max_changes),
             seed=_int_param(request, "simba_seed", 123, 0),
             cancel_callback=self._raise_if_cancelled,
             progress_callback=progress_callback,
@@ -1339,13 +1429,16 @@ class QEBAAttack(_PerSampleAdditionalBlackBoxAttack):
     reference_path = "black_adversarial_attack/qeba_multilabel.py"
     adaptation_note = "device/io wrappers; HSJA boundary loop with QEBA low-dimensional interpolation gradient preserved"
     supported_norms = [L2, LINF]
+    supported_target_strategies = ["hide_single", "hide_all"]
+    target_strategy_dataset_limits = {"hide_single": list(HIDE_SINGLE_DATASETS)}
     parameter_schema: dict[str, Any] = {
         "max_queries": {"type": "int", "default": 3000, "min": 1},
         "early_stop_threshold": {"type": "float", "default": None, "min": 0, "nullable": True, "required": True},
         "init_num_evals": {"type": "int", "default": 100, "min": 1},
         "max_num_evals": {"type": "int", "default": 10000, "min": 1},
-        "search_gamma": {"type": "float", "default": 1.0, "min": 0},
-        "low_dim_size": {"type": "int", "default": 224, "min": 1},
+        "search_gamma": {"type": "float", "default": 0.01, "min": 0},
+        "spatial_factor": {"type": "float", "default": 4.0, "min": 0},
+        "init_max_queries": {"type": "int", "default": 200, "min": 1},
     }
 
     def validate_params(self, request: AttackRequest) -> None:
@@ -1353,8 +1446,12 @@ class QEBAAttack(_PerSampleAdditionalBlackBoxAttack):
         _resolve_early_stop_threshold(request)
         _int_param(request, "init_num_evals", 100, 1)
         _int_param(request, "max_num_evals", 10000, 1)
-        _float_param(request, "search_gamma", 1.0, 0.0)
-        _int_param(request, "low_dim_size", 224, 1)
+        _float_param(request, "search_gamma", 0.01, 0.0)
+        spatial_factor = _float_param(request, "spatial_factor", 4.0, 0.0)
+        if spatial_factor <= 0:
+            raise ValidationError("spatial_factor 必须大于 0。")
+        _int_param(request, "init_max_queries", 200, 1)
+        _validate_label_only_strategy(request)
 
     def _run_one(
         self,
@@ -1366,7 +1463,23 @@ class QEBAAttack(_PerSampleAdditionalBlackBoxAttack):
         clean_label: np.ndarray,
         progress_callback: Callable[[int, float | None], None] | None = None,
     ) -> tuple[torch.Tensor, int]:
-        del progress_callback
+        legacy_low_dim = request.extra_params.get("low_dim_size")
+        spatial_factor_raw = request.extra_params.get("spatial_factor")
+        spatial_factor = None if spatial_factor_raw in (None, "") else float(spatial_factor_raw)
+        if spatial_factor is None and legacy_low_dim in (None, ""):
+            spatial_factor = 4.0
+        init_adv, init_queries, init_mode = resolve_initial_adversarial(
+            request=request,
+            probability_model=model,
+            device=original.device,
+            sample_chw=original.squeeze(0).detach().cpu().numpy(),
+            target_bin=target_label,
+            label_names=list(OBJECT_CATEGORIES),
+            cancel_check=self._raise_if_cancelled,
+            max_queries=_int_param(request, "init_max_queries", 200, 1),
+        )
+        if init_mode == "failed":
+            return original.detach().clone(), int(init_queries)
         perturbed, queries = _qeba_multilabel_adapted(
             model=model,
             sample=self._to_hwc_numpy(original.squeeze(0)),
@@ -1375,17 +1488,20 @@ class QEBAAttack(_PerSampleAdditionalBlackBoxAttack):
             clip_min=float(request.clip_bounds[0]),
             constraint=_constraint_from_norm(request.norm),
             num_iterations=int(request.max_iters),
-            gamma=_float_param(request, "search_gamma", 1.0, 0.0),
+            gamma=_float_param(request, "search_gamma", 0.01, 0.0),
             target_label=target_label,
             clean_label=clean_label,
             max_num_evals=_int_param(request, "max_num_evals", 10000, 1),
             init_num_evals=_int_param(request, "init_num_evals", 100, 1),
             max_queries=_int_param(request, "max_queries", 3000, 1),
             early_stop_threshold=_resolve_early_stop_threshold(request),
-            low_dim_size=_int_param(request, "low_dim_size", 224, 1),
+            spatial_factor=spatial_factor,
+            low_dim_size=None if legacy_low_dim in (None, "") else int(legacy_low_dim),
+            target_image=np.transpose(init_adv, (1, 2, 0)) if init_adv is not None else None,
             cancel_callback=self._raise_if_cancelled,
+            progress_callback=progress_callback,
         )
-        return self._from_hwc_numpy(perturbed, reference=original.squeeze(0)), queries
+        return self._from_hwc_numpy(perturbed, reference=original.squeeze(0)), queries + int(init_queries)
 
 
 @register_attack("surfree")
@@ -1395,6 +1511,8 @@ class SurFreeAttack(ReferenceEquivalentBlackBoxAttack):
     name = "surfree"
     reference_path = "black_adversarial_attack/surfree_multilabel.py"
     supported_norms = [L2]
+    supported_target_strategies = ["hide_single", "hide_all"]
+    target_strategy_dataset_limits = {"hide_single": list(HIDE_SINGLE_DATASETS)}
     parameter_schema: dict[str, Any] = {
         "max_queries": {"type": "int", "default": 300, "min": 1},
         "max_iters": {"type": "int", "default": 100, "min": 1},
@@ -1404,6 +1522,7 @@ class SurFreeAttack(ReferenceEquivalentBlackBoxAttack):
         "surfree_n_ortho": {"type": "int", "default": 100, "min": 1},
         "surfree_rho": {"type": "float", "default": 0.98, "min": 0},
         "surfree_t": {"type": "int", "default": 1, "min": 1},
+        "init_max_queries": {"type": "int", "default": 200, "min": 1},
     }
 
     def validate_params(self, request: AttackRequest) -> None:
@@ -1416,6 +1535,8 @@ class SurFreeAttack(ReferenceEquivalentBlackBoxAttack):
         if rho > 1.0:
             raise ValidationError("surfree_rho 必须小于或等于 1。")
         _int_param(request, "surfree_t", 1, 1)
+        _int_param(request, "init_max_queries", 200, 1)
+        _validate_label_only_strategy(request)
 
     def run(
         self,
@@ -1430,6 +1551,39 @@ class SurFreeAttack(ReferenceEquivalentBlackBoxAttack):
         probability_model = self._probability_model(model, original.device)
         clean_predictions = self._predict_labels_ge(model=probability_model, inputs=original)
         target_labels = self._target_labels(batch=batch, clean_predictions=clean_predictions)
+        init_modes: list[str] = []
+        init_query_counts: list[int] = []
+        init_query_budget = _int_param(request, "init_max_queries", 200, 1)
+        per_sample_inits: list[torch.Tensor | None] = []
+        for sample_index in range(int(original.shape[0])):
+            target_np = (
+                target_labels[sample_index : sample_index + 1].detach().cpu().numpy()
+                if target_labels is not None
+                else None
+            )
+            init_adv, init_queries, init_mode = resolve_initial_adversarial(
+                request=request,
+                probability_model=probability_model,
+                device=original.device,
+                sample_chw=original[sample_index].detach().cpu().numpy(),
+                target_bin=target_np,
+                label_names=list(OBJECT_CATEGORIES),
+                cancel_check=self._raise_if_cancelled,
+                max_queries=init_query_budget,
+            )
+            init_modes.append(init_mode)
+            init_query_counts.append(int(init_queries))
+            per_sample_inits.append(
+                torch.as_tensor(init_adv, device=original.device, dtype=original.dtype)
+                if init_adv is not None
+                else None
+            )
+        # 预算内未能生成初始对抗样本的样本直接判失败，不参与后续攻击
+        ok_indices = [index for index, mode in enumerate(init_modes) if mode != "failed"]
+        starting_points = None
+        ok_inits = [per_sample_inits[index] for index in ok_indices]
+        if ok_inits and all(init is not None for init in ok_inits):
+            starting_points = torch.stack([init for init in ok_inits if init is not None], dim=0)
         attacker = _SurFreeMultiLabelAdapted(
             steps=int(request.max_iters),
             max_queries=_int_param(request, "max_queries", 300, 1),
@@ -1443,12 +1597,27 @@ class SurFreeAttack(ReferenceEquivalentBlackBoxAttack):
             final_line_search=True,
             cancel_callback=self._raise_if_cancelled,
         )
-        adv_inputs, query_counts = attacker.attack(
-            model=probability_model,
-            original=original.detach(),
-            target_label=target_labels,
-            clean_label=clean_predictions,
-        )
+        if ok_indices:
+            index_tensor = torch.as_tensor(ok_indices, device=original.device, dtype=torch.long)
+            sub_adv, sub_queries = attacker.attack(
+                model=probability_model,
+                original=original.detach().index_select(0, index_tensor),
+                target_label=target_labels.index_select(0, index_tensor) if target_labels is not None else None,
+                clean_label=clean_predictions.index_select(0, index_tensor),
+                starting_points=starting_points,
+            )
+        else:
+            sub_adv = original.detach().clone()
+            sub_queries = []
+        adv_inputs = original.detach().clone()
+        adv_inputs[torch.as_tensor(ok_indices, device=original.device, dtype=torch.long)] = sub_adv
+        query_counts = [0] * int(original.shape[0])
+        for position, index in enumerate(ok_indices):
+            query_counts[index] = int(sub_queries[position]) if position < len(sub_queries) else 0
+        query_counts = [
+            int(queries) + (init_query_counts[index] if index < len(init_query_counts) else 0)
+            for index, queries in enumerate(query_counts)
+        ]
         adv_inputs = self._clamp(adv_inputs.to(original.device, dtype=original.dtype))
         distance_values = [
             float(value)
@@ -1469,6 +1638,8 @@ class SurFreeAttack(ReferenceEquivalentBlackBoxAttack):
                 "reference": self.reference_path,
                 "queries": query_counts,
                 "distance_values": distance_values,
+                "init_modes": init_modes,
+                "init_queries": init_query_counts,
                 "adaptation": "device/io wrappers; SurFree circular evolution, alpha search, boundary search and query accounting preserved",
             },
         )

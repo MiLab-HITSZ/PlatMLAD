@@ -15,7 +15,25 @@ from adv_lib.core.types import AttackArtifacts
 from adv_lib.engine.reporter import BaseReporter
 from adv_lib.library.attacks.base import BaseAttack
 from adv_lib.library.attacks.registry import register_attack
+from adv_lib.library.attacks.yolo_init import (
+    HIDE_SINGLE_DATASETS,
+    resolve_initial_adversarial,
+)
+from adv_lib.library.datasets.voc_adapter import OBJECT_CATEGORIES
 from adv_lib.schemas.attack_request import AttackRequest
+
+
+def _validate_label_only_strategy(request: AttackRequest) -> None:
+    """仅标签攻击的策略限制：hide_single 仅支持 VOC 数据集（YOLO 为 VOC 检测器）。"""
+
+    strategy = str(request.extra_params.get("target_strategy") or "").strip()
+    if strategy in {"hide_single", "single_hide_random"}:
+        dataset = (request.dataset_name or "").strip().lower()
+        if dataset not in HIDE_SINGLE_DATASETS:
+            raise ValidationError(
+                "仅标签攻击（BA/HSJA/QEBA/GeoDA/SurFree）在 COCO、NUS-WIDE 数据集上"
+                "仅支持隐藏全部标签（hide_all），不支持隐藏单个标签。"
+            )
 
 
 class _ProbabilityModel(torch.nn.Module):
@@ -250,6 +268,9 @@ def _hsja_decision_function(
 ) -> np.ndarray:
     _raise_if_cancelled_from_params(params)
     images = _hsja_clip_image(images, params["clip_min"], params["clip_max"])
+    query_counter = params.get("query_counter")
+    if query_counter is not None:
+        query_counter[0] += int(images.shape[0])
     images_tensor = torch.tensor(np.transpose(images, (0, 3, 1, 2)), device=device).float()
     prob = np.asarray(((model(images_tensor) > 0.5) + 0).detach().cpu()).squeeze()
     _raise_if_cancelled_from_params(params)
@@ -339,7 +360,7 @@ def _hsja_binary_search_batch(
     out_images = _hsja_project(original_image, perturbed_images, highs, params)
     dists = np.array([_hsja_compute_distance(original_image, out_img, params["constraint"]) for out_img in out_images])
     idx = np.argmin(dists)
-    dist = float(dists[idx])
+    dist = float(dists_post_update[idx])
     out_image = np.clip(out_images[idx], 0, 1)
     out_tensor = torch.tensor(np.transpose(out_image, (2, 0, 1)), device=device).unsqueeze(0).float()
     _raise_if_cancelled_from_params(params)
@@ -362,7 +383,7 @@ def _hsja_initialize(
     sample: np.ndarray,
     params: dict[str, Any],
     device: torch.device,
-) -> tuple[np.ndarray, int]:
+) -> tuple[np.ndarray, int, bool]:
     _raise_if_cancelled_from_params(params)
     num_evals = 0
     num_queries = 0
@@ -378,7 +399,7 @@ def _hsja_initialize(
             if _as_bool(success):
                 break
             if num_evals > 200:
-                break
+                return sample.copy(), num_queries, False
             if num_evals >= 1e4:
                 raise RuntimeError("Initialization failed! Use a misclassified image as target_image")
 
@@ -396,7 +417,7 @@ def _hsja_initialize(
         initialization = (1 - high) * sample + high * random_noise
     else:
         initialization = params["target_image"]
-    return initialization, num_queries
+    return initialization, num_queries, True
 
 
 def _hsja_geometric_progression_for_stepsize(
@@ -409,6 +430,8 @@ def _hsja_geometric_progression_for_stepsize(
     device: torch.device,
 ) -> tuple[float, int]:
     _raise_if_cancelled_from_params(params)
+    if not np.all(np.isfinite(update)):
+        return 0.0, 0
     epsilon = dist / np.sqrt(params["cur_iter"])
     num_queries = 0
 
@@ -420,8 +443,9 @@ def _hsja_geometric_progression_for_stepsize(
         _raise_if_cancelled_from_params(params)
         epsilon /= 2.0
         num_queries += 1
-        if num_queries > 10:
-            break
+        query_counter = params.get("query_counter")
+        if query_counter is not None and query_counter[0] >= params.get("max_queries", 0):
+            return 0.0, num_queries
     return epsilon, num_queries
 
 
@@ -449,7 +473,7 @@ def _hsja_multilabel_adapted(
     clean_label: np.ndarray | None = None,
     target_image: np.ndarray | None = None,
     stepsize_search: str = "geometric_progression",
-    max_num_evals: int = 1000,
+    max_num_evals: int = 10000,
     init_num_evals: int = 100,
     max_queries: int = 3000,
     early_stop_threshold: float | None = None,
@@ -478,13 +502,16 @@ def _hsja_multilabel_adapted(
         "adv_save_dir": "",
         "image_idx": None,
         "cancel_callback": cancel_callback,
+        "query_counter": [1],
     }
     if params["constraint"] == "l2":
-        params["theta"] = params["gamma"] / np.sqrt(params["d"])
+        params["theta"] = params["gamma"] / (np.sqrt(params["d"]) * params["d"])
     else:
         params["theta"] = params["gamma"] / (params["d"] ** 2)
 
-    total_queries = 0
+    def total_queries() -> int:
+        return int(params["query_counter"][0])
+
     best_perturbed: np.ndarray | None = None
     best_dist = float("inf")
 
@@ -503,42 +530,40 @@ def _hsja_multilabel_adapted(
         if progress_callback is None:
             return
         distance = _hsja_compute_l2_distance(sample, current) if current is not None else None
-        progress_callback(min(max(int(total_queries), 0), int(params["max_queries"])), distance)
+        progress_callback(min(max(total_queries(), 0), int(params["max_queries"])), distance)
 
-    perturbed, queries_init = _hsja_initialize(model=model, sample=sample, params=params, device=device)
-    total_queries += queries_init
-    if total_queries >= params["max_queries"]:
+    perturbed, queries_init, init_found = _hsja_initialize(model=model, sample=sample, params=params, device=device)
+    if not init_found:
+        report_progress(None)
+        return sample.copy(), total_queries()
+    if total_queries() >= params["max_queries"]:
         result = best_or(perturbed)
         report_progress(result)
-        return result, total_queries
+        return result, total_queries()
 
-    perturbed_new, dist_post_update, queries_bs, is_adv = _hsja_binary_search_batch(
+    perturbed, dist_post_update, queries_bs, is_adv = _hsja_binary_search_batch(
         original_image=sample,
         perturbed_images=np.expand_dims(perturbed, 0),
         model=model,
         params=params,
         device=device,
     )
-    total_queries += queries_bs
     if not _as_bool(is_adv):
         result = best_or(perturbed)
         report_progress(result)
-        return result, total_queries
+        return result, total_queries()
 
-    perturbed = perturbed_new
     dist = remember_adversarial(perturbed)
     report_progress(perturbed)
     if _hsja_should_stop_for_distance(best_dist, early_stop_threshold):
-        return best_or(perturbed), total_queries
-    if total_queries >= params["max_queries"]:
-        return best_or(perturbed), total_queries
-    no_improve_count = 0
-    flag = 0
+        return best_or(perturbed), total_queries()
+    if total_queries() >= params["max_queries"]:
+        return best_or(perturbed), total_queries()
 
     with torch.no_grad():
         for iteration in range(params["num_iterations"]):
             _raise_if_cancelled_from_params(params)
-            if total_queries >= params["max_queries"]:
+            if total_queries() >= params["max_queries"]:
                 break
             params["cur_iter"] = iteration + 1
             delta = _hsja_select_delta(params, dist_post_update)
@@ -552,7 +577,6 @@ def _hsja_multilabel_adapted(
                 params=params,
                 device=device,
             )
-            total_queries += num_evals
             report_progress(perturbed)
             update = np.sign(gradf) if params["constraint"] == "linf" else gradf
 
@@ -573,31 +597,19 @@ def _hsja_multilabel_adapted(
                     params=params,
                     device=device,
                 )
-                total_queries += queries_step + queries_bs
                 if not _as_bool(is_adv):
                     result = best_or(perturbed)
                     report_progress(result)
-                    return result, total_queries
+                    return result, total_queries()
                 perturbed = perturbed_new
                 report_progress(perturbed)
 
-            new_dist = _hsja_compute_distance(perturbed, sample, constraint)
-            remember_adversarial(perturbed)
-            if new_dist > dist:
-                no_improve_count += 1
-                if flag == 0:
-                    flag = 1
-            else:
-                no_improve_count = 0
-                flag = 0
-            if no_improve_count > 5:
-                break
-            dist = new_dist
+            dist = remember_adversarial(perturbed)
             if _hsja_should_stop_for_distance(best_dist, early_stop_threshold):
-                return best_or(perturbed), total_queries
-            if total_queries >= params["max_queries"]:
+                return best_or(perturbed), total_queries()
+            if total_queries() >= params["max_queries"]:
                 break
-    return best_or(perturbed), total_queries
+    return best_or(perturbed), total_queries()
 
 
 @register_attack("hsja")
@@ -605,20 +617,25 @@ class HSJAAttack(ReferenceEquivalentBlackBoxAttack):
     """HSJA with system adapters while preserving the reference update logic."""
 
     name = "hsja"
+    supported_target_strategies = ["hide_single", "hide_all"]
+    target_strategy_dataset_limits = {"hide_single": list(HIDE_SINGLE_DATASETS)}
     parameter_schema: dict[str, Any] = {
         "max_queries": {"type": "int", "default": 3000, "min": 1},
         "early_stop_threshold": {"type": "float", "default": None, "min": 0, "nullable": True, "required": True},
         "init_num_evals": {"type": "int", "default": 100, "min": 1},
-        "max_num_evals": {"type": "int", "default": 1000, "min": 1},
+        "max_num_evals": {"type": "int", "default": 10000, "min": 1},
         "search_gamma": {"type": "float", "default": 1.0, "min": 0},
+        "init_max_queries": {"type": "int", "default": 200, "min": 1},
     }
 
     def validate_params(self, request: AttackRequest) -> None:
         super().validate_params(request)
         _resolve_early_stop_threshold(request)
         _int_param(request, "init_num_evals", 100, 1)
-        _int_param(request, "max_num_evals", 1000, 1)
+        _int_param(request, "max_num_evals", 10000, 1)
         _float_param(request, "search_gamma", 1.0, 0.0)
+        _int_param(request, "init_max_queries", 200, 1)
+        _validate_label_only_strategy(request)
 
     def run(
         self,
@@ -638,7 +655,10 @@ class HSJAAttack(ReferenceEquivalentBlackBoxAttack):
         query_counts: list[int] = []
         distance_success_mask: list[bool] = []
         distance_values: list[float] = []
+        init_modes: list[str] = []
+        init_query_counts: list[int] = []
         max_queries = _int_param(request, "max_queries", 3000, 1)
+        init_query_budget = _int_param(request, "init_max_queries", 200, 1)
         early_stop_threshold = _resolve_early_stop_threshold(request)
         constraint = _constraint_from_norm(request.norm)
         batch_size = int(original.shape[0])
@@ -668,6 +688,23 @@ class HSJAAttack(ReferenceEquivalentBlackBoxAttack):
                     extra={"progress": progress},
                 )
 
+            init_adv, init_queries, init_mode = resolve_initial_adversarial(
+                request=request,
+                probability_model=probability_model,
+                device=original.device,
+                sample_chw=original[sample_index].detach().cpu().numpy(),
+                target_bin=target,
+                label_names=list(OBJECT_CATEGORIES),
+                cancel_check=self._raise_if_cancelled,
+                max_queries=init_query_budget,
+            )
+            init_modes.append(init_mode)
+            init_query_counts.append(int(init_queries))
+            if init_mode == "failed":
+                distance_values.append(float("inf"))
+                distance_success_mask.append(False)
+                query_counts.append(int(init_queries))
+                continue
             perturbed, queries = _hsja_multilabel_adapted(
                 model=probability_model,
                 sample=self._to_hwc_numpy(original[sample_index]),
@@ -679,8 +716,10 @@ class HSJAAttack(ReferenceEquivalentBlackBoxAttack):
                 gamma=_float_param(request, "search_gamma", 1.0, 0.0),
                 target_label=target,
                 clean_label=clean_predictions[sample_index : sample_index + 1].detach().cpu().numpy(),
-                target_image=None,
-                max_num_evals=_int_param(request, "max_num_evals", 1000, 1),
+                target_image=(
+                    np.transpose(init_adv, (1, 2, 0)) if init_adv is not None else None
+                ),
+                max_num_evals=_int_param(request, "max_num_evals", 10000, 1),
                 init_num_evals=_int_param(request, "init_num_evals", 100, 1),
                 max_queries=max_queries,
                 early_stop_threshold=early_stop_threshold,
@@ -691,7 +730,7 @@ class HSJAAttack(ReferenceEquivalentBlackBoxAttack):
             distance = _hsja_compute_distance(self._to_hwc_numpy(original[sample_index]), perturbed, constraint)
             distance_values.append(float(distance))
             distance_success_mask.append(bool(distance <= early_stop_threshold))
-            query_counts.append(int(queries))
+            query_counts.append(int(queries) + int(init_queries))
 
         losses = self._report_final(
             reporter=reporter,
@@ -710,6 +749,8 @@ class HSJAAttack(ReferenceEquivalentBlackBoxAttack):
                 "distance_values": distance_values,
                 "distance_threshold": early_stop_threshold,
                 "distance_success_mask": distance_success_mask,
+                "init_modes": init_modes,
+                "init_queries": init_query_counts,
                 "adaptation": "device/io wrappers only; HSJA update logic preserved",
             },
         )
@@ -719,6 +760,52 @@ def _geoda_normalized_l2(values: torch.Tensor) -> torch.Tensor:
     return values / values.reshape(values.shape[0], -1).norm(p=2, dim=1).clamp_min(1e-12).view(
         -1, *([1] * (values.ndim - 1))
     )
+
+
+def _geoda_dct_1d_matrix(n: int) -> np.ndarray:
+    """Orthonormal DCT-II matrix with frequency index as row (n x n)."""
+    k = np.arange(n, dtype=np.float64)
+    matrix = np.cos(np.pi / n * (k[None, :] + 0.5) * k[:, None])
+    matrix[0, :] *= np.sqrt(1.0 / n)
+    matrix[1:, :] *= np.sqrt(2.0 / n)
+    return matrix.astype(np.float32)
+
+
+_GEODA_DCT_BASIS_CACHE: dict[tuple[int, int, int], np.ndarray] = {}
+
+
+def _geoda_dct_sub_basis(h: int, w: int, sub_dim: int) -> np.ndarray:
+    """True 2-D DCT low-frequency sub-space basis, (h*w, sub_dim**2).
+
+    Matches the original GeoDA basis (Rahmati et al. 2020): low-frequency
+    atoms u, v in [0, sub_dim) built at the reference resolution 224 and
+    nearest-neighbour upsampled to the target resolution (columns
+    re-normalised to unit norm). Resolutions that are not integer multiples
+    of 224 fall back to atoms built directly at (h, w).
+    """
+    key = (h, w, sub_dim)
+    cached = _GEODA_DCT_BASIS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    n0 = 224
+    if h % n0 == 0 and w % n0 == 0 and sub_dim <= n0:
+        matrix = _geoda_dct_1d_matrix(n0)[:sub_dim]
+        basis0 = np.kron(matrix, matrix).T
+        ry, rx = h // n0, w // n0
+        if ry == 1 and rx == 1:
+            basis = basis0.astype(np.float32)
+        else:
+            atoms = basis0.T.reshape(-1, n0, n0)
+            atoms = np.repeat(np.repeat(atoms, ry, axis=1), rx, axis=2)
+            basis = atoms.reshape(atoms.shape[0], -1).T
+            norms = np.linalg.norm(basis, axis=0, keepdims=True)
+            basis = (basis / np.clip(norms, 1e-12, None)).astype(np.float32)
+    else:
+        eff_dim = max(1, min(sub_dim, h, w))
+        basis = np.kron(_geoda_dct_1d_matrix(h)[:eff_dim], _geoda_dct_1d_matrix(w)[:eff_dim]).T
+        basis = basis.astype(np.float32)
+    _GEODA_DCT_BASIS_CACHE[key] = basis
+    return basis
 
 
 class _GeoDAMultiLabelAdapted:
@@ -779,15 +866,12 @@ class _GeoDAMultiLabelAdapted:
     def _load_dct_basis(self, image_size: tuple[int, int]) -> None:
         if self.sub_basis is not None:
             return
-        self.sub_basis = self._generate_2d_dct_basis(image_size, self.sub_dim)
+        self.sub_basis = _geoda_dct_sub_basis(image_size[0], image_size[1], self.sub_dim)
         self.sub_basis_torch = torch.from_numpy(self.sub_basis).to(self.device)
 
     @staticmethod
     def _generate_2d_dct_basis(image_size: tuple[int, int], sub_dim: int) -> np.ndarray:
-        h, w = image_size
-        basis = np.random.randn(h * w, sub_dim).astype(np.float32)
-        basis, _ = np.linalg.qr(basis)
-        return basis.astype(np.float32)
+        return _geoda_dct_sub_basis(image_size[0], image_size[1], sub_dim)
 
     def is_adversarial(
         self,
@@ -867,47 +951,43 @@ class _GeoDAMultiLabelAdapted:
         if self.query_count >= self.max_queries:
             return torch.zeros_like(x_boundary), 0
         q_budget = int(q_max)
-        grad_tmp: list[np.ndarray] = []
-        outs: list[np.ndarray] = []
-        all_noises: list[np.ndarray] = []
         _, channels, height, width = x_boundary.shape
+        if target_label is None:
+            if clean_label is None:
+                raise ValidationError("无目标 GeoDA 攻击需要提供 clean_label。")
+            reference = torch.as_tensor(np.asarray(clean_label), device=self.device).reshape(1, -1)
+            targeted = False
+        else:
+            reference = torch.as_tensor(np.asarray(target_label), device=self.device).reshape(1, -1)
+            targeted = True
         num_batches = math.ceil(q_budget / self.batch_size)
         last_batch = q_budget - (num_batches - 1) * self.batch_size
+        grad_sum: torch.Tensor | None = None
         queries_used = 0
         for batch_index in range(num_batches):
             current_batch_size = last_batch if batch_index == num_batches - 1 else self.batch_size
             if current_batch_size <= 0:
                 continue
-            noise = torch.randn(self.sub_basis_torch.shape[1], channels * current_batch_size).to(self.device)
+            noise = torch.randn(self.sub_basis_torch.shape[1], channels * current_batch_size, device=self.device)
             sub_noise = torch.mm(self.sub_basis_torch, noise).t()
-            r = sub_noise.view(current_batch_size, channels, height, width)
-            noisy_boundary = x_boundary.detach().cpu().numpy() + self.sigma * r.detach().cpu().numpy()
-            noisy_boundary_tensor = torch.tensor(noisy_boundary, device=self.device)
+            r = sub_noise.reshape(current_batch_size, channels, height, width)
+            noisy_boundary = x_boundary.to(self.device) + self.sigma * r
             with torch.no_grad():
-                outputs = self.model(noisy_boundary_tensor)
-                predictions = (outputs >= 0.5).int().detach().cpu().numpy()
+                predictions = (self.model(noisy_boundary) >= 0.5).int()
             queries_used += current_batch_size
             self._record_queries(current_batch_size)
-            outs.append(predictions)
-            all_noises.append(r.detach().cpu().numpy())
+            if targeted:
+                is_adv = (predictions == reference).all(dim=1)
+            else:
+                is_adv = (predictions != reference).any(dim=1)
+            z = 1.0 - 2.0 * is_adv.float()
+            contrib = torch.mm(z.unsqueeze(0), r.reshape(current_batch_size, -1))
+            grad_sum = contrib if grad_sum is None else grad_sum + contrib
 
-        if not outs:
+        if grad_sum is None:
             return torch.zeros_like(x_boundary), queries_used
-        all_noise = np.concatenate(all_noises, axis=0)
-        outs_array = np.concatenate(outs, axis=0)
-        for index, pred in enumerate(outs_array):
-            if target_label is None:
-                if clean_label is None:
-                    raise ValidationError("无目标 GeoDA 攻击需要提供 clean_label。")
-                is_adv = bool(_prediction_changed(pred[None], clean_label).all())
-            else:
-                is_adv = bool((pred == target_label).all())
-            if is_adv:
-                grad_tmp.append(-all_noise[index])
-            else:
-                grad_tmp.append(all_noise[index])
-        grad = -(1.0 / max(queries_used, 1)) * sum(grad_tmp)
-        grad_f = torch.tensor(grad, device=self.device).unsqueeze(0)
+        grad = -(1.0 / max(q_budget, 1)) * grad_sum
+        grad_f = grad.reshape(1, channels, height, width)
         return grad_f, queries_used
 
     def go_to_boundary(
@@ -918,29 +998,69 @@ class _GeoDAMultiLabelAdapted:
         target_label: np.ndarray | None,
         clean_label: np.ndarray | None = None,
     ) -> tuple[torch.Tensor, int, float]:
-        epsilon = 10
+        """Walk from x_orig along +grad to the first adversarial point.
+
+        Multi-label adaptation of the official single-label stepping: with an
+        exact binary-vector match the adversarial set along a ray is usually a
+        narrow interval, which the official fixed-step walk (k * 10 * ||grad||)
+        jumps over, freezing the distance. Here the search window is
+        (0, d_cur], directions mix the current crossing direction with the
+        local normal, and a hit is bracketed by bisection.
+        """
         num_calls = 0
-        perturbed = x_orig.clone().to(self.device)
+        d_cur = float(torch.norm((x_boundary - x_orig).flatten()))
         if self.distance_metric == "linf":
-            grad_normalized = torch.sign(grad) / torch.norm(grad)
+            g = (torch.sign(grad) / torch.norm(grad))[0]
         else:
-            grad_normalized = grad
-        while not self.is_adversarial(perturbed, target_label, clean_label):
-            self._raise_if_cancelled()
-            perturbed = x_orig.to(self.device) + num_calls * epsilon * grad_normalized[0]
-            perturbed = self._clip_image(perturbed)
-            num_calls += 1
-            if num_calls > 300:
-                perturbed, extra_calls = self.binary_search(x_orig, x_boundary, target_label, clean_label)
-                num_calls += extra_calls
+            g = grad[0]
+        g_norm = float(torch.norm(g.flatten()))
+        if g_norm < 1e-12 or d_cur < self.tol:
+            return x_boundary, 0, d_cur
+        g = g / g_norm
+        b = (x_boundary - x_orig).flatten() / d_cur
+        g_flat = g.flatten()
+        directions = [g_flat]
+        for alpha in (0.3, 1.0, 3.0):
+            direction = b + alpha * g_flat
+            direction = direction / torch.norm(direction)
+            directions.append(direction)
+        adv_pt: torch.Tensor | None = None
+        lo_pt: torch.Tensor | None = None
+        lo_t = 0.0
+        for direction in directions:
+            for t in [float(torch.rand(1).item()) * d_cur for _ in range(8)] + [1.3 * d_cur, 1.8 * d_cur]:
+                pt = self._clip_image((x_orig.flatten() + t * direction).reshape(x_orig.shape))
+                num_calls += 1
+                if self.is_adversarial(pt, target_label, clean_label):
+                    adv_pt = pt
+                    break
+                if t <= d_cur and t > lo_t:
+                    lo_t, lo_pt = t, pt
+            if adv_pt is not None:
                 break
-        return perturbed, num_calls, epsilon * num_calls
+        if adv_pt is None:
+            return x_boundary, num_calls, d_cur
+        hi_pt = adv_pt
+        while lo_pt is not None and float(torch.norm(hi_pt - lo_pt)) >= self.tol:
+            mid = (lo_pt + hi_pt) / 2.0
+            num_calls += 1
+            if self.is_adversarial(mid, target_label, clean_label):
+                hi_pt = mid
+            else:
+                lo_pt = mid
+            if num_calls > 10000:
+                break
+        d_new = float(torch.norm((hi_pt - x_orig).flatten()))
+        if d_new >= d_cur - 1e-9:
+            return x_boundary, num_calls, d_cur
+        return hi_pt, num_calls, d_new
 
     def attack(
         self,
         x_orig: torch.Tensor,
         target_label: np.ndarray | None,
         clean_label: np.ndarray | None = None,
+        init_adv: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, int]:
         self._raise_if_cancelled()
         h, w = x_orig.shape[-2:]
@@ -949,9 +1069,12 @@ class _GeoDAMultiLabelAdapted:
         self._last_reported_query = -1
         self._record_queries(0, force=True)
         x_orig = x_orig.to(self.device)
-        x_random, _ = self.find_random_adversarial(x_orig, target_label, clean_label)
+        if init_adv is not None:
+            x_random = self._clip_image(init_adv.to(self.device))
+        else:
+            x_random, _ = self.find_random_adversarial(x_orig, target_label, clean_label)
         x_boundary, _ = self.binary_search(x_orig, x_random, target_label, clean_label)
-        iteration = round(self.max_queries / 300)
+        iteration = round(self.max_queries / 500)
         q_opt_it = int(self.max_queries - iteration * 25)
         q_opt_iter, iterate = self._opt_query_iteration(q_opt_it, iteration, self.mu)
         grad: torch.Tensor | int = 0
@@ -1018,6 +1141,8 @@ class GeoDAAttack(ReferenceEquivalentBlackBoxAttack):
     """GeoDA with system adapters while preserving the reference update logic."""
 
     name = "geoda"
+    supported_target_strategies = ["hide_single", "hide_all"]
+    target_strategy_dataset_limits = {"hide_single": list(HIDE_SINGLE_DATASETS)}
     parameter_schema: dict[str, Any] = {
         "max_queries": {"type": "int", "default": 3000, "min": 300},
         "sub_dim": {"type": "int", "default": 75, "min": 1},
@@ -1025,6 +1150,7 @@ class GeoDAAttack(ReferenceEquivalentBlackBoxAttack):
         "sigma": {"type": "float", "default": 0.0002, "min": 0},
         "mu": {"type": "float", "default": 0.6, "min": 0},
         "tol": {"type": "float", "default": 0.01, "min": 0},
+        "init_max_queries": {"type": "int", "default": 200, "min": 1},
     }
 
     def validate_params(self, request: AttackRequest) -> None:
@@ -1035,6 +1161,8 @@ class GeoDAAttack(ReferenceEquivalentBlackBoxAttack):
         _float_param(request, "sigma", 0.0002, 0.0)
         _float_param(request, "mu", 0.6, 0.0)
         _float_param(request, "tol", 0.01, 0.0)
+        _int_param(request, "init_max_queries", 200, 1)
+        _validate_label_only_strategy(request)
 
     def run(
         self,
@@ -1052,7 +1180,10 @@ class GeoDAAttack(ReferenceEquivalentBlackBoxAttack):
         adv_inputs = original.detach().clone()
         query_counts: list[int] = []
         distance_values: list[float] = []
+        init_modes: list[str] = []
+        init_query_counts: list[int] = []
         max_queries = _int_param(request, "max_queries", 3000, 300)
+        init_query_budget = _int_param(request, "init_max_queries", 200, 1)
         batch_size = int(original.shape[0])
         batch_query_budget = max_queries * max(batch_size, 1)
         for sample_index in range(int(original.shape[0])):
@@ -1080,6 +1211,22 @@ class GeoDAAttack(ReferenceEquivalentBlackBoxAttack):
                     extra={"progress": progress},
                 )
 
+            init_adv, init_queries, init_mode = resolve_initial_adversarial(
+                request=request,
+                probability_model=probability_model,
+                device=original.device,
+                sample_chw=original[sample_index].detach().cpu().numpy(),
+                target_bin=target,
+                label_names=list(OBJECT_CATEGORIES),
+                cancel_check=self._raise_if_cancelled,
+                max_queries=init_query_budget,
+            )
+            init_modes.append(init_mode)
+            init_query_counts.append(int(init_queries))
+            if init_mode == "failed":
+                distance_values.append(float("inf"))
+                query_counts.append(int(init_queries))
+                continue
             attacker = _GeoDAMultiLabelAdapted(
                 probability_model,
                 device=original.device,
@@ -1098,6 +1245,11 @@ class GeoDAAttack(ReferenceEquivalentBlackBoxAttack):
                 original[sample_index : sample_index + 1].detach(),
                 target,
                 clean_predictions[sample_index : sample_index + 1].detach().cpu().numpy(),
+                init_adv=(
+                    torch.as_tensor(init_adv, device=original.device, dtype=original.dtype).unsqueeze(0)
+                    if init_adv is not None
+                    else None
+                ),
             )
             adv_inputs[sample_index] = self._clamp(adv.detach().to(original.device, dtype=original.dtype).squeeze(0))
             distance = float(
@@ -1108,7 +1260,7 @@ class GeoDAAttack(ReferenceEquivalentBlackBoxAttack):
                 )[0].item()
             )
             distance_values.append(distance)
-            query_counts.append(int(queries))
+            query_counts.append(int(queries) + int(init_queries))
         losses = self._report_final(
             reporter=reporter,
             original=original,
@@ -1124,6 +1276,8 @@ class GeoDAAttack(ReferenceEquivalentBlackBoxAttack):
                 "reference": "black_adversarial_attack/geoda_multilabel.py",
                 "queries": query_counts,
                 "distance_values": distance_values,
+                "init_modes": init_modes,
+                "init_queries": init_query_counts,
                 "adaptation": "device/io wrappers only; GeoDA query allocation and boundary logic preserved",
             },
         )
@@ -1134,61 +1288,6 @@ def _boundary_preprocess_n_2_t(x: np.ndarray, *, device: torch.device) -> torch.
     if array.ndim == 3:
         array = np.expand_dims(array, axis=0)
     return torch.from_numpy(array).float().to(device)
-
-
-def _boundary_get_diff(sample_1: torch.Tensor, sample_2: torch.Tensor) -> np.ndarray:
-    s1 = sample_1.permute(0, 2, 3, 1)
-    s2 = sample_2.permute(0, 2, 3, 1)
-    return np.linalg.norm(s1.detach().cpu() - s2.detach().cpu(), axis=(1, 2))
-
-
-def _boundary_orthogonal_perturbation(
-    delta: float,
-    prev_sample: torch.Tensor,
-    target_sample: torch.Tensor,
-    *,
-    device: torch.device,
-) -> torch.Tensor:
-    _, channels, height, width = prev_sample.shape
-    perturb = np.random.randn(1, height, width, channels)
-    perturb /= np.linalg.norm(perturb, axis=(1, 2))
-    perturb *= delta * np.mean(_boundary_get_diff(target_sample, prev_sample))
-    diff = (target_sample.permute(0, 2, 3, 1) - prev_sample.permute(0, 2, 3, 1)).detach().cpu()
-    diff_norm = torch.as_tensor(
-        _boundary_get_diff(target_sample, prev_sample),
-        dtype=diff.dtype,
-    ).view(1, 1, 1, channels)
-    diff /= diff_norm
-    perturb_tensor = torch.from_numpy(perturb).float().permute(0, 3, 1, 2)
-    diff_tensor = diff.permute(0, 3, 1, 2)
-    projection_scale = torch.dot(perturb_tensor.reshape(-1), diff_tensor.reshape(-1)) / (
-        torch.norm(diff_tensor) ** 2
-    )
-    perturb_tensor -= projection_scale * diff_tensor
-    perturb_tensor = torch.clamp(perturb_tensor, 0.0, 1.0)
-    return perturb_tensor.to(device)
-
-
-def _boundary_forward_perturbation(epsilon: float, prev_sample: torch.Tensor, target_sample: torch.Tensor) -> torch.Tensor:
-    perturb = target_sample - prev_sample
-    perturb *= epsilon
-    return perturb
-
-
-def _boundary_binary_prediction(model: torch.nn.Module, sample: torch.Tensor) -> np.ndarray:
-    with torch.no_grad():
-        prediction = model(sample)
-    prediction_np = np.asarray(prediction.detach().cpu().numpy()).copy()
-    prediction_np[prediction_np >= 0.5] = 1
-    prediction_np[prediction_np < 0.5] = 0
-    return prediction_np
-
-
-def _boundary_save_json_metric(adversarial_sample: torch.Tensor, target_sample: torch.Tensor) -> float:
-    adv = adversarial_sample.detach().cpu().numpy()
-    target = target_sample.detach().cpu().numpy()
-    norm = [np.linalg.norm(r.flatten()) for r in (adv - target)]
-    return float(norm[0])
 
 
 def _boundary_attack_core(
@@ -1203,26 +1302,43 @@ def _boundary_attack_core(
     progress_callback: Callable[[int, float | None], None] | None = None,
     cancel_callback: Callable[[], None] | None = None,
 ) -> tuple[float, int, np.ndarray]:
+    """Foolbox-official BoundaryAttack (Brendel et al., ICLR 2018), multi-label.
+
+    Spherical tangent step + source step proposal, windowed success-rate
+    adaptation (spherical queue 100 / source queue 30, thresholds 0.5/0.2 and
+    0.25/0.1, factor 1.5, stats every 10 steps), acceptance = adversarial AND
+    strictly closer, candidates clipped to [0, 1]. The adversarial decision is
+    the multi-label binarised prediction equal to the initial sample's
+    prediction. Stops on query budget, l2_threshold (distance lower bound) or
+    source_step < 1e-7.
+    """
     def raise_if_cancelled() -> None:
         if cancel_callback is not None:
             cancel_callback()
 
     raise_if_cancelled()
     classifier = model.eval()
-    initial_tensor = _boundary_preprocess_n_2_t(initial_sample, device=device)
-    target_tensor = _boundary_preprocess_n_2_t(target_sample, device=device)
-    final_adv = initial_tensor.detach().cpu()
-    attack_class = _boundary_binary_prediction(classifier, initial_tensor)
-    target_class = _boundary_binary_prediction(classifier, target_tensor)
-    if np.all(attack_class == target_class):
-        return 0.0, 0, initial_tensor.detach().cpu().squeeze(0).numpy()
+    x0 = _boundary_preprocess_n_2_t(target_sample, device=device)
+    adv = _boundary_preprocess_n_2_t(initial_sample, device=device)
+    final_adv = adv.detach().cpu()
 
-    adversarial_sample = initial_tensor
+    def l2_to_origin(candidate: torch.Tensor) -> float:
+        return float(torch.norm((candidate - x0).flatten()).item())
+
+    with torch.no_grad():
+        attack_class = (classifier(adv).cpu().numpy() >= 0.5).astype(np.int64)
+        target_class = (classifier(x0).cpu().numpy() >= 0.5).astype(np.int64)
+    if np.all(attack_class == target_class):
+        return 0.0, 0, initial_sample
+
+    def is_adversarial(candidate: torch.Tensor) -> bool:
+        raise_if_cancelled()
+        with torch.no_grad():
+            prediction = classifier(candidate).cpu().numpy()
+        return bool(np.all((prediction >= 0.5).astype(np.int64) == attack_class))
+
     n_calls = 0
-    epsilon = 1.0
-    delta = 0.1
-    best_tem = 1000.0
-    l2 = float(best_l2)
+    best_l2_seen = min(float(best_l2), l2_to_origin(adv))
     report_interval = max(max_test // 100, 1)
     last_reported = -1
 
@@ -1232,91 +1348,116 @@ def _boundary_attack_core(
             raise_if_cancelled()
             return
         if force or n_calls >= max_test or n_calls - last_reported >= report_interval:
-            progress_callback(n_calls, l2 if math.isfinite(l2) else None)
+            progress_callback(n_calls, best_l2_seen if math.isfinite(best_l2_seen) else None)
             last_reported = n_calls
         raise_if_cancelled()
 
-    while True:
+    # Initial phase: march along the ray towards the original image until the
+    # step stays adversarial (same role as the reference init_attack).
+    epsilon = 1.0
+    while n_calls < max_test:
         raise_if_cancelled()
-        trial_sample = adversarial_sample + _boundary_forward_perturbation(epsilon, adversarial_sample, target_tensor)
-        prediction = _boundary_binary_prediction(classifier, trial_sample)
+        trial = torch.clamp(adv + epsilon * (x0 - adv), 0.0, 1.0)
         n_calls += 1
-        report_progress()
-        if np.all(prediction == attack_class):
-            adversarial_sample = trial_sample
+        if is_adversarial(trial):
+            adv = trial
             break
         epsilon *= 0.9
-        if n_calls >= max_test:
-            return l2, n_calls, final_adv.squeeze(0).numpy()
-
-    while True:
-        raise_if_cancelled()
-        while True:
-            raise_if_cancelled()
-            trial_samples = []
-            for _ in np.arange(10):
-                raise_if_cancelled()
-                trial_samples.append(
-                    adversarial_sample
-                    + _boundary_orthogonal_perturbation(delta, adversarial_sample, target_tensor, device=device)
-                )
-            d_score = 0.0
-            for trial_sample in trial_samples:
-                raise_if_cancelled()
-                prediction = _boundary_binary_prediction(classifier, trial_sample)
-                d_score = d_score + (np.all(prediction == attack_class)) / 10
-            n_calls += 10
-            report_progress()
-            if d_score > 0.0:
-                if d_score < 0.3:
-                    delta *= 0.9
-                elif d_score > 0.7:
-                    delta /= 0.9
-                for trial_sample in trial_samples:
-                    raise_if_cancelled()
-                    prediction = _boundary_binary_prediction(classifier, trial_sample)
-                    if np.all(prediction == attack_class):
-                        adversarial_sample = trial_sample
-                break
-            delta *= 0.9
-            if n_calls >= max_test:
-                return l2, n_calls, final_adv.squeeze(0).numpy()
-
-        e_step = 0
-        while True:
-            raise_if_cancelled()
-            e_step += 1
-            trial_sample = adversarial_sample + _boundary_forward_perturbation(epsilon, adversarial_sample, target_tensor)
-            prediction = _boundary_binary_prediction(classifier, trial_sample)
-            n_calls += 1
-            report_progress()
-            if np.all(prediction == attack_class):
-                adversarial_sample = trial_sample
-                epsilon /= 0.5
-                break
-            if e_step > 500:
-                break
-            epsilon *= 0.5
-            if n_calls >= max_test:
-                return l2, n_calls, final_adv.squeeze(0).numpy()
-
-        label = _boundary_binary_prediction(classifier, adversarial_sample)
-        match = np.all(label == attack_class) + 0
-        if match != 1:
-            return 1000.0, n_calls, final_adv.squeeze(0).numpy()
-
-        diff = np.mean(_boundary_get_diff(adversarial_sample, target_tensor))
-        current_l2 = _boundary_save_json_metric(adversarial_sample.detach().cpu(), target_tensor.detach().cpu())
-        if current_l2 < l2:
-            l2 = current_l2
-            best_tem = min(best_tem, float(diff))
-            final_adv = adversarial_sample.detach().cpu()
-            report_progress(force=True)
-            if l2_threshold is not None and l2 <= l2_threshold:
-                return l2, n_calls, final_adv.squeeze(0).numpy()
-        if n_calls >= max_test:
+        if epsilon < 1e-9:
             break
-    return l2, n_calls, final_adv.squeeze(0).numpy()
+    current_l2 = l2_to_origin(adv)
+    if current_l2 < best_l2_seen:
+        best_l2_seen = current_l2
+        final_adv = adv.detach().cpu()
+    report_progress(force=True)
+
+    spherical_step = 1e-2
+    source_step = 1e-2
+    step_adaptation = 1.5
+    stats_spherical = np.full(100, np.nan)
+    stats_source = np.full(30, np.nan)
+    sp_i = 0
+    so_i = 0
+
+    step = 0
+    while n_calls < max_test:
+        raise_if_cancelled()
+        step += 1
+        unnorm = (x0 - adv).flatten()
+        src_norm = float(torch.norm(unnorm).item())
+        if src_norm < 1e-12:
+            break
+        src_dir = unnorm / src_norm
+
+        eta = torch.randn(unnorm.shape, device=unnorm.device, dtype=unnorm.dtype)
+        eta = eta - torch.dot(eta, src_dir) * src_dir
+        eta_norm = float(torch.norm(eta).item())
+        if eta_norm < 1e-12:
+            # Degenerate tangent space (e.g. 1-pixel inputs): fall back to a
+            # pure radial step so the loop still consumes query budget.
+            eta = torch.zeros_like(unnorm)
+        else:
+            eta = eta * (spherical_step * src_norm / eta_norm)
+        distance = float(np.sqrt(spherical_step * spherical_step + 1.0))
+        sph = x0.flatten() + (eta - unnorm) / distance
+        spherical_cand = torch.clamp(sph, 0.0, 1.0).view_as(x0)
+
+        new_src = (x0 - spherical_cand).flatten()
+        new_norm = float(torch.norm(new_src).item())
+        if new_norm < 1e-12:
+            cand = spherical_cand
+        else:
+            lengths = source_step * src_norm + new_norm - src_norm
+            lengths = max(lengths, 0.0) / new_norm
+            cand = torch.clamp((spherical_cand.flatten() + lengths * new_src).view_as(x0), 0.0, 1.0)
+
+        adv_flag = is_adversarial(cand)
+        n_calls += 1
+        if adv_flag and l2_to_origin(cand) < src_norm:
+            adv = cand
+            current_l2 = l2_to_origin(adv)
+            if current_l2 < best_l2_seen:
+                best_l2_seen = current_l2
+                final_adv = adv.detach().cpu()
+                report_progress(force=True)
+        report_progress()
+
+        if step % 10 == 0 and n_calls < max_test:
+            sph_flag = is_adversarial(spherical_cand)
+            n_calls += 1
+            stats_spherical[sp_i] = 1.0 if sph_flag else 0.0
+            sp_i = (sp_i + 1) % stats_spherical.size
+            stats_source[so_i] = 1.0 if adv_flag else 0.0
+            so_i = (so_i + 1) % stats_source.size
+            if not np.isnan(stats_spherical).any():
+                ratio = float(np.nanmean(stats_spherical))
+                if ratio > 0.5:
+                    spherical_step *= step_adaptation
+                    source_step *= step_adaptation
+                    stats_spherical[:] = np.nan
+                    sp_i = 0
+                elif ratio < 0.2:
+                    spherical_step /= step_adaptation
+                    stats_spherical[:] = np.nan
+                    sp_i = 0
+            if not np.isnan(stats_source).any():
+                ratio = float(np.nanmean(stats_source))
+                if ratio > 0.25:
+                    source_step *= step_adaptation
+                    stats_source[:] = np.nan
+                    so_i = 0
+                elif ratio < 0.1:
+                    source_step /= step_adaptation
+                    stats_source[:] = np.nan
+                    so_i = 0
+
+        if source_step < 1e-7:
+            break
+        if l2_threshold is not None and best_l2_seen <= l2_threshold:
+            break
+
+    report_progress(force=True)
+    return best_l2_seen, n_calls, final_adv.squeeze(0).numpy()
 
 
 @register_attack("boundary_attack")
@@ -1325,10 +1466,13 @@ class BoundaryAttack(ReferenceEquivalentBlackBoxAttack):
 
     name = "boundary_attack"
     supported_norms = [L2]
+    supported_target_strategies = ["hide_single", "hide_all"]
+    target_strategy_dataset_limits = {"hide_single": list(HIDE_SINGLE_DATASETS)}
     parameter_schema: dict[str, Any] = {
         "max_queries": {"type": "int", "default": 3000, "min": 1},
         "init_attempts": {"type": "int", "default": 100, "min": 1},
         "l2_threshold": {"type": "float", "default": None, "min": 0, "nullable": True},
+        "init_max_queries": {"type": "int", "default": 200, "min": 1},
     }
 
     def validate_params(self, request: AttackRequest) -> None:
@@ -1336,6 +1480,8 @@ class BoundaryAttack(ReferenceEquivalentBlackBoxAttack):
         _int_param(request, "init_attempts", 100, 1)
         if request.extra_params.get("l2_threshold") is not None:
             _float_param(request, "l2_threshold", 0.0, 0.0)
+        _int_param(request, "init_max_queries", 200, 1)
+        _validate_label_only_strategy(request)
 
     def run(
         self,
@@ -1354,7 +1500,10 @@ class BoundaryAttack(ReferenceEquivalentBlackBoxAttack):
         query_counts: list[int] = []
         distance_success_mask: list[bool] = []
         distance_values: list[float] = []
+        init_modes: list[str] = []
+        init_query_counts: list[int] = []
         max_queries = _int_param(request, "max_queries", 3000, 1)
+        init_query_budget = _int_param(request, "init_max_queries", 200, 1)
         batch_query_budget = max_queries * max(int(original.shape[0]), 1)
         threshold_value = (
             None
@@ -1363,20 +1512,47 @@ class BoundaryAttack(ReferenceEquivalentBlackBoxAttack):
         )
         for sample_index in range(int(original.shape[0])):
             self._raise_if_cancelled()
-            initial = self._find_initial_sample(
-                probability_model=probability_model,
-                original=original[sample_index : sample_index + 1],
-                clean_predictions=clean_predictions[sample_index : sample_index + 1],
-                target_labels=(
-                    target_labels[sample_index : sample_index + 1] if target_labels is not None else None
-                ),
-                max_attempts=_int_param(request, "init_attempts", 100, 1),
+            target = (
+                target_labels[sample_index : sample_index + 1] if target_labels is not None else None
             )
+            target_np = (
+                target.detach().cpu().numpy() if target is not None else None
+            )
+            init_adv_np, init_queries, init_mode = resolve_initial_adversarial(
+                request=request,
+                probability_model=probability_model,
+                device=original.device,
+                sample_chw=original[sample_index].detach().cpu().numpy(),
+                target_bin=target_np,
+                label_names=list(OBJECT_CATEGORIES),
+                cancel_check=self._raise_if_cancelled,
+                max_queries=init_query_budget,
+            )
+            init_modes.append(init_mode)
+            init_query_counts.append(int(init_queries))
+            if init_mode == "failed":
+                distance_values.append(float("inf"))
+                if threshold_value is not None:
+                    distance_success_mask.append(False)
+                query_counts.append(int(init_queries))
+                continue
+            if init_adv_np is not None:
+                initial = torch.as_tensor(
+                    init_adv_np, device=original.device, dtype=original.dtype
+                ).unsqueeze(0)
+            else:
+                initial = self._find_initial_sample(
+                    probability_model=probability_model,
+                    original=original[sample_index : sample_index + 1],
+                    clean_predictions=clean_predictions[sample_index : sample_index + 1],
+                    target_labels=target,
+                    max_attempts=_int_param(request, "init_attempts", 100, 1),
+                )
             if initial is None:
                 distance_values.append(float("inf"))
                 if threshold_value is not None:
                     distance_success_mask.append(False)
-                query_counts.append(0)
+                query_counts.append(int(init_queries))
                 continue
 
             def report_query_progress(current_queries: int, current_l2: float | None = None) -> None:
@@ -1411,7 +1587,7 @@ class BoundaryAttack(ReferenceEquivalentBlackBoxAttack):
             distance_values.append(float(l2_value))
             if threshold_value is not None:
                 distance_success_mask.append(bool(math.isfinite(l2_value) and l2_value <= threshold_value))
-            query_counts.append(int(queries))
+            query_counts.append(int(queries) + int(init_queries))
         losses = self._report_final(
             reporter=reporter,
             original=original,
@@ -1428,6 +1604,8 @@ class BoundaryAttack(ReferenceEquivalentBlackBoxAttack):
                 "queries": query_counts,
                 "distance_values": distance_values,
                 "distance_threshold": threshold_value,
+                "init_modes": init_modes,
+                "init_queries": init_query_counts,
                 **({"distance_success_mask": distance_success_mask} if threshold_value is not None else {}),
                 "adaptation": "device/io/init wrappers only; Boundary epsilon/delta loop preserved",
             },
