@@ -235,6 +235,26 @@ $matches[$matches.Count - 1].Groups[1].Value | node --check -
 
 ## 常见问题
 
+### 已经写好了 resource_catalog.json，启动后任务仍报“缺少必需资源（checkpoint / adjacency 等）”
+
+`resource_catalog.json` **不会被自动加载**。系统启动时必须通过环境变量显式声明该文件的位置，否则资源路径会回退到项目内默认目录（`model_assets/`、`dataset_assets/`），从而报缺少文件。每次启动服务前都要先 export（新开终端、重启服务后都需要重新声明）：
+
+```bash
+# Linux
+cd /path/to/attack_system
+export ATTACK_SYSTEM_RESOURCE_CATALOG=$PWD/resource_catalog.json
+uvicorn api:app --host 0.0.0.0 --port 8000
+```
+
+```powershell
+# Windows PowerShell
+cd D:\path\to\attack_system
+$env:ATTACK_SYSTEM_RESOURCE_CATALOG="$PWD\resource_catalog.json"
+uvicorn api:app --host 0.0.0.0 --port 8000
+```
+
+注意：修改 `resource_catalog.json` 后需要**重启服务**才能生效（配置在进程启动时读取）。
+
 ### 页面可以打开，但任务报缺少 checkpoint
 
 说明模型路径解析到了某个位置，但该位置没有对应文件。检查：
