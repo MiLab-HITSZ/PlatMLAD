@@ -1,0 +1,1 @@
+﻿"""Provider interfaces and lightweight dummy implementations."""

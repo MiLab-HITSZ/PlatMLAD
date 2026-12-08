@@ -1,0 +1,34 @@
+# 本地模型权重与数据集（不随仓库分发，遵循各自许可证单独获取）
+attack_system/model_assets/*
+!attack_system/model_assets/README.md
+attack_system/dataset_assets/*
+!attack_system/dataset_assets/README.md
+attack_system/uploaded_checkpoints/
+attack_system/test_artifacts/
+
+# 服务器私有路径与密钥配置
+attack_system/resource_catalog.json
+.env
+.env.*
+!attack_system/.env.example
+
+# 运行产物与构建缓存
+attack_system/server.log
+attack_system/runtime/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# IDE / 编辑器
+.idea/
+.vscode/
+.cursor/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 原有忽略项
+2023ZhangML-NCEn-main/
+2023ZhangML-NCEn-main.zip
