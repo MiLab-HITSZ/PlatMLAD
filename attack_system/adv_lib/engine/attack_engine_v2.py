@@ -584,18 +584,22 @@ class AttackEngine:
         safe_total_steps = max(int(total_steps), 1)
         safe_batch_index = min(max(int(batch_index), 1), safe_total_batches)
         safe_step = min(max(int(current_step), 0), safe_total_steps)
-        overall_numerator = ((safe_batch_index - 1) * safe_total_steps) + safe_step
-        overall_denominator = safe_total_batches * safe_total_steps
+        # 按已攻击样本数（含当前批次内步进）计算百分比：凑满目标样本即结束，
+        # 避免用整个数据集批数作分母导致中途进度失真、完成时突跳 100%。
+        safe_target = max(int(target_image_count), 1)
+        safe_batch_size = max(int(batch_size), 1)
+        images_done = max(int(completed_images), 0) + safe_batch_size * (safe_step / safe_total_steps)
+        progress_percent = round(min(images_done / safe_target, 1.0) * 100.0, 2)
         return {
             "current_batch": safe_batch_index,
             "total_batches": safe_total_batches,
             "current_step": safe_step,
             "total_steps": safe_total_steps,
-            "batch_size": max(int(batch_size), 1),
-            "parallel_image_count": max(int(batch_size), 1),
+            "batch_size": safe_batch_size,
+            "parallel_image_count": safe_batch_size,
             "completed_images": max(int(completed_images), 0),
             "target_image_count": max(int(target_image_count), 0),
-            "progress_percent": round((overall_numerator / overall_denominator) * 100.0, 2),
+            "progress_percent": progress_percent,
             "mode": "dataset_batches",
         }
 
@@ -614,8 +618,10 @@ class AttackEngine:
         safe_total_queries = max(int(total_queries), 1)
         safe_batch_index = min(max(int(batch_index), 1), safe_total_batches)
         safe_queries = min(max(int(current_queries), 0), safe_total_queries)
-        overall_numerator = ((safe_batch_index - 1) * safe_total_queries) + safe_queries
-        overall_denominator = safe_total_batches * safe_total_queries
+        safe_target = max(int(target_image_count), 1)
+        safe_batch_size = max(int(batch_size), 1)
+        images_done = max(int(completed_images), 0) + safe_batch_size * (safe_queries / safe_total_queries)
+        progress_percent = round(min(images_done / safe_target, 1.0) * 100.0, 2)
         return {
             "current_batch": safe_batch_index,
             "total_batches": safe_total_batches,
@@ -623,11 +629,11 @@ class AttackEngine:
             "total_steps": safe_total_queries,
             "current_query": safe_queries,
             "total_queries": safe_total_queries,
-            "batch_size": max(int(batch_size), 1),
-            "parallel_image_count": max(int(batch_size), 1),
+            "batch_size": safe_batch_size,
+            "parallel_image_count": safe_batch_size,
             "completed_images": max(int(completed_images), 0),
             "target_image_count": max(int(target_image_count), 0),
-            "progress_percent": round((overall_numerator / overall_denominator) * 100.0, 2),
+            "progress_percent": progress_percent,
             "mode": "queries",
         }
 

@@ -345,8 +345,10 @@ def _build_progress_payload(
     safe_total = max(int(total_steps), 1)
     safe_step = min(max(int(current_step), 0), safe_total)
     safe_batch_index = min(max(int(batch_index), 1), safe_total_batches)
-    ratio = (((safe_batch_index - 1) * safe_total) + safe_step) / (safe_total_batches * safe_total)
     safe_batch_size = max(int(batch_size), 1)
+    safe_target = max(int(target_image_count), 1)
+    images_done = max(int(completed_images), 0) + safe_batch_size * (safe_step / safe_total)
+    ratio = min(images_done / safe_target, 1.0)
     return {
         "current_batch": safe_batch_index,
         "total_batches": safe_total_batches,
@@ -375,8 +377,10 @@ def _build_query_progress_payload(
     safe_total = max(int(total_queries), 1)
     safe_queries = min(max(int(current_queries), 0), safe_total)
     safe_batch_index = min(max(int(batch_index), 1), safe_total_batches)
-    ratio = (((safe_batch_index - 1) * safe_total) + safe_queries) / (safe_total_batches * safe_total)
     safe_batch_size = max(int(batch_size), 1)
+    safe_target = max(int(target_image_count), 1)
+    images_done = max(int(completed_images), 0) + safe_batch_size * (safe_queries / safe_total)
+    ratio = min(images_done / safe_target, 1.0)
     return {
         "current_batch": safe_batch_index,
         "total_batches": safe_total_batches,
