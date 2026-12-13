@@ -1282,7 +1282,7 @@
           <div v-if="comparisonSlides.length > 0" class="comparison-nav">
             <button class="button-secondary" :disabled="currentComparisonIndex <= 0" @click="showPreviousComparison">←</button>
             <span class="comparison-counter">
-              {{ t("batchCounter", { current: currentBatchPreview?.batch_index || 0, total: comparisonSlides.length }) }}
+              {{ t("batchCounter", { current: currentComparisonSample, total: comparisonSampleTotal }) }}
             </span>
             <button
               class="button-secondary"
@@ -1499,7 +1499,7 @@
           waitingTask: "等待任务",
           taskId: "task_id",
           status: "status",
-          completedImages: "已完成图片",
+          completedImages: "已完成样本",
           completedEpochs: "已完成轮数",
           parallelImageCount: "当前批次并行图片数",
           realtimeCurve: "实时曲线",
@@ -1510,7 +1510,7 @@
           curveNote: "说明：ASR 曲线按攻击迭代步展示，数值为截至当前已完成批次的该步平均攻击成功率；扰动指标显示任务完成后的全局平均值。",
           defenseCurveNote: "说明：防御训练曲线按 batch 展示训练 loss；mAP 显示当前任务已达到的最佳验证 mAP。",
           imageComparison: "图像对比（按批次）",
-          batchCounter: "第 {current} / {total} 批",
+          batchCounter: "样本 {current} / {total}",
           cleanImage: "原图",
           advImage: "对抗样本",
           noSuccessfulSample: "无攻击成功的样本",
@@ -1518,8 +1518,8 @@
           filePath: "文件：{path}",
           batchSuccessCount: "该批次成功样本数：{count}",
           waitStart: "等待任务开始",
-          progressText: "批次 {currentBatch}/{totalBatches}，当前批次第 {currentStep}/{totalSteps} 步",
-          queryProgressText: "批次 {currentBatch}/{totalBatches}，当前批次查询 {currentQuery}/{totalQueries}",
+          progressText: "已攻击样本 {completedSamples}/{targetSamples}，当前批次第 {currentStep}/{totalSteps} 步",
+          queryProgressText: "已攻击样本 {completedSamples}/{targetSamples}，当前批次查询 {currentQuery}/{totalQueries} 次",
           epochProgressText: "训练轮数 {currentEpoch}/{totalEpochs}",
           defenseBatchProgressText: "训练轮数 {currentEpoch}/{totalEpochs}，batch {currentBatch}/{totalBatches}",
           whiteBox: "白盒",
@@ -1682,7 +1682,7 @@
           curveNote: "Note: the ASR curve is shown by attack iteration step. Each value is the average attack success rate at that step across completed batches. Perturbation metrics show final global averages.",
           defenseCurveNote: "Note: the defense curve shows training loss by batch. mAP shows the best validation mAP reached by the current task.",
           imageComparison: "Image Comparison by Batch",
-          batchCounter: "Batch {current} / {total}",
+          batchCounter: "Sample {current} / {total}",
           cleanImage: "Clean Image",
           advImage: "Adversarial Example",
           noSuccessfulSample: "No successful adversarial sample",
@@ -1690,8 +1690,8 @@
           filePath: "File: {path}",
           batchSuccessCount: "Successful samples in this batch: {count}",
           waitStart: "Waiting for task to start",
-          progressText: "Batch {currentBatch}/{totalBatches}, step {currentStep}/{totalSteps} in current batch",
-          queryProgressText: "Batch {currentBatch}/{totalBatches}, queries {currentQuery}/{totalQueries} in current batch",
+          progressText: "Attacked samples {completedSamples}/{targetSamples}, step {currentStep}/{totalSteps} in current batch",
+          queryProgressText: "Attacked samples {completedSamples}/{targetSamples}, queries {currentQuery}/{totalQueries} in current batch",
           epochProgressText: "Epoch {currentEpoch}/{totalEpochs}",
           defenseBatchProgressText: "Epoch {currentEpoch}/{totalEpochs}, batch {currentBatch}/{totalBatches}",
           whiteBox: "White-box",
@@ -2127,15 +2127,15 @@
             }
             if (this.progress.mode === "queries") {
               return this.t("queryProgressText", {
-                currentBatch: this.progress.current_batch,
-                totalBatches: this.progress.total_batches,
+                completedSamples: this.progress.completed_images || 0,
+                targetSamples: this.progress.target_image_count || 0,
                 currentQuery: this.progress.current_query ?? this.progress.current_step,
                 totalQueries: this.progress.total_queries ?? this.progress.total_steps,
               });
             }
             return this.t("progressText", {
-              currentBatch: this.progress.current_batch,
-              totalBatches: this.progress.total_batches,
+              completedSamples: this.progress.completed_images || 0,
+              targetSamples: this.progress.target_image_count || 0,
               currentStep: this.progress.current_step,
               totalSteps: this.progress.total_steps,
             });
@@ -2176,6 +2176,23 @@
           },
           currentCurveNote() {
             return this.isDefenseTask ? this.t("defenseCurveNote") : this.t("curveNote");
+          },
+          currentComparisonSample() {
+            const index = this.currentComparisonIndex;
+            let cumulative = 0;
+            for (let i = 0; i < index; i++) {
+              cumulative += Number(this.comparisonSlides[i]?.batch_size || 0);
+            }
+            const preview = this.currentBatchPreview;
+            if (!preview) {
+              return 0;
+            }
+            const batchSize = Math.max(Number(preview.batch_size || 1), 1);
+            return cumulative + Math.min(Number(preview.sample_index || 0) + 1, batchSize);
+          },
+          comparisonSampleTotal() {
+            return this.progress.target_image_count
+              || this.comparisonSlides.reduce((sum, item) => sum + Number(item?.batch_size || 0), 0);
           },
           currentBatchPreview() {
             if (!this.comparisonSlides.length) {
